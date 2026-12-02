@@ -102,6 +102,7 @@ declare module 'claude-code' {
       followDraft: Shaped<Followed>
       followedItems: Shaped<FollowedItem[]>
       merging: Shaped<MergeState>
+      expanded: Shaped<string>
     }
   }
 }
