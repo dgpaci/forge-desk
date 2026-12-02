@@ -19,8 +19,11 @@ const SESSION_LINK = 'claude://claude.ai/epitaxy/'
 // and a row it cannot enrich stays as the session wrote it.
 const DESKTOP_DIR = 'Library/Application Support/Claude/claude-code-sessions'
 
-// What Desktop's session file says of a session: its `local_` id, its title.
-type DesktopSession = { sessionId?: unknown; cliSessionId?: unknown; title?: unknown }
+// What Desktop's session file says of a session: its `local_` id, its title, whether it was archived.
+type DesktopSession = { sessionId?: unknown; cliSessionId?: unknown; title?: unknown; isArchived?: unknown }
+// The ends after which a session is gone for good. Any other ('other') may be Claude Desktop
+// pausing an idle session to free memory: it still waits for me, and an archive says when it goes.
+const FINAL_ENDS = new Set(['clear', 'logout', 'prompt_input_exit', 'resume'])
 
 // The session's own row as last written; a reload of the module reads it back from its file.
 let own: SessionRow | undefined
@@ -119,6 +122,15 @@ export async function removeSession($: EngineInterface, id: string): Promise<voi
   await $.process.run(['rm', '-f', await getPath($, id)])
 }
 
+/**
+ * Settles the row of the session `id` as it ends for `reason`: removed when it is gone for good,
+ * kept otherwise, a turn cut short shown as done since nothing runs it any more.
+ */
+export async function endSession($: EngineInterface, id: string, reason: string): Promise<void> {
+  if (FINAL_ENDS.has(reason)) return removeSession($, id)
+  if ((await readOwn($))?.state === 'running') await setSessionState($, 'done')
+}
+
 /** Whether `row` is a dead or forgotten session's, to drop: running and silent, or waiting too long. */
 export function isStale(row: SessionRow, now: number): boolean {
   return row.state === 'running' ? now - row.seenAt > STALE_RUNNING_MS : now - row.seenAt > MAX_WAITING_MS
@@ -161,21 +173,30 @@ async function readDesktop($: EngineInterface, path: string): Promise<DesktopSes
   }
 }
 
-/** `rows` with the link and the title Claude Desktop holds for them, where it holds any. */
+/**
+ * `rows` with the link and the title Claude Desktop holds for them, where it holds any; the rows of
+ * sessions archived there are left out and their files removed.
+ */
 export async function enrichFromDesktop($: EngineInterface, rows: SessionRow[]): Promise<SessionRow[]> {
   const dir = await getDesktopDir($)
   if (!dir || rows.length === 0) return rows
   await findDesktopFiles($, dir, rows.map(row => row.id))
 
-  return Promise.all(rows.map(async row => {
+  const enriched = await Promise.all(rows.map(async row => {
     const path = desktopFiles.get(row.id)
     const found = path ? await readDesktop($, path) : undefined
     if (found?.cliSessionId !== row.id) return row
+    if (found.isArchived === true) {
+      await $.process.run(['rm', '-f', await getPath($, row.id)])
+      return undefined
+    }
     const link = typeof found.sessionId === 'string' && found.sessionId.startsWith('local_') ? `${SESSION_LINK}${found.sessionId}` : row.link
     const title = typeof found.title === 'string' && found.title.trim() !== '' ? found.title : row.title
 
     return { ...row, link, title }
   }))
+
+  return enriched.filter(row => row !== undefined)
 }
 
 /** Reads every session's row, deleting the stale ones; a file caught mid-write is skipped until the next read. */

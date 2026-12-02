@@ -88,7 +88,7 @@ test('a silent running row and a long-forgotten waiting one are stale', async ()
   expect(isStale(row('c', { state: 'done', seenAt: T0 - MAX_WAITING_MS - 1 }), T0)).toBe(true)
 })
 
-test('a session publishes running, question, running, done, and leaves on end', async ($, on) => {
+test('a session publishes running, question, running, done, and leaves when it ends for good', async ($, on) => {
   const { clock, own } = setUp(on, 'sid-life')
   // What the row says while the question is open.
   let asking: string | undefined
@@ -111,8 +111,17 @@ test('a session publishes running, question, running, done, and leaves on end', 
   await $.turn.complete({ answer: '', durationMs: 2 * MINUTE, isAborted: false, turnId: 't1', reason: 'answer' })
   expect(own()).toEqual(expect.objectContaining({ state: 'done', since: T0 + 2 * MINUTE }))
 
-  await $.session.end({ reason: 'other', sessionId: 'sid-life', resume: 'none' } as never)
+  await $.session.end({ reason: 'clear', sessionId: 'sid-life', resume: 'none' } as never)
   expect(own()).toBeNull()
+})
+
+test('a session paused by Desktop keeps its row, a turn it cut short shown as done', async ($, on) => {
+  const { clock, own } = setUp(on, 'sid-paused')
+  await $.turn.start({ text: 'refactor the pane', turnId: 't1' })
+  await clock.advance(MINUTE)
+  // Desktop stops an idle session's process to free memory: the end says 'other', as an archive does.
+  await $.session.end({ reason: 'other', sessionId: 'sid-paused', resume: 'none' } as never)
+  expect(own()).toEqual(expect.objectContaining({ title: 'refactor the pane', state: 'done', since: T0 + MINUTE }))
 })
 
 test('the pane shows the other sessions grouped, the waiting ones first', async ($, on) => {
@@ -125,6 +134,12 @@ test('the pane shows the other sessions grouped, the waiting ones first', async 
     [`${DIR}/old.json`]: JSON.stringify({ ...row('old', { state: 'done', since: T0 - MINUTE, title: '<pasted_content id="1">' }), link: undefined }),
     [`${DESKTOP}/local_9.json`]: JSON.stringify({ sessionId: 'local_9', cliSessionId: 'old', title: 'Desk presence recording' }),
     [`${DESKTOP}/waiting-input/local_9.json`]: JSON.stringify({ entries: [{ msg: { session_id: 'old' } }] }),
+    // Paused by Desktop, its row outlived its process: it still waits for me.
+    [`${DIR}/paused.json`]: JSON.stringify(row('paused', { title: 'Plugin chat refresh', state: 'done', since: T0 - 2 * MINUTE })),
+    [`${DESKTOP}/local_p.json`]: JSON.stringify({ sessionId: 'local_p', cliSessionId: 'paused', title: 'Plugin chat refresh', isArchived: false }),
+    // Archived in Desktop: gone, its row with it.
+    [`${DIR}/archived.json`]: JSON.stringify(row('archived', { title: 'Old probe', state: 'done' })),
+    [`${DESKTOP}/local_x.json`]: JSON.stringify({ sessionId: 'local_x', cliSessionId: 'archived', title: 'Old probe', isArchived: true }),
   }
   const { opened } = setUp(on, 'self', files)
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -137,7 +152,10 @@ test('the pane shows the other sessions grouped, the waiting ones first', async 
     props: { title: 'Forge desk', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
   })
 
-  expect((await ui.find({ key: 'sessions-waiting' }))?.text).toContain('Waiting for you · 2')
+  expect((await ui.find({ key: 'sessions-waiting' }))?.text).toContain('Waiting for you · 3')
+  expect((await ui.find({ key: 'sessions-waiting' }))?.text).toContain('Plugin chat refresh')
+  expect(await ui.find({ key: 'session:archived' })).toBeUndefined()
+  expect(`${DIR}/archived.json` in files).toBe(false)
   expect((await ui.find({ key: 'sessions-waiting' }))?.text).toContain('Desk presence recording')
   expect((await ui.find({ key: 'sessions-waiting' }))?.text).toContain('Review gnrcomm PR 6')
   expect((await ui.find({ key: 'sessions-waiting' }))?.text).toContain('permission')

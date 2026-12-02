@@ -12,7 +12,7 @@ import { checkMerge, mergePr, METHOD_LABEL } from './merge'
 import { itemKey } from './model'
 import type { Activity, Followed, FollowedItem, Forge, Item, MergeMethod, MergeState, Page, Role, SessionRow, SessionState, Status } from './model'
 import { refresh } from './refresh'
-import { cleanTitle, openSession, readSessions, removeSession, setSessionState, touchSession } from './sessions'
+import { cleanTitle, endSession, openSession, readSessions, setSessionState, touchSession } from './sessions'
 import { pruneTimelog, recordTurn, startTimelog } from './timelog'
 
 const PANE = 'forge-desk'
@@ -334,7 +334,7 @@ export const register: Register = on => {
   })
 
   on('session.end', async ($, e, next) => {
-    await publish($, removeSession($, e.sessionId))
+    await publish($, endSession($, e.sessionId, e.reason))
 
     return next(e)
   })
