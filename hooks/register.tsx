@@ -10,8 +10,9 @@ import { applyFilter, getActiveView, getAge, getStatusCounts, STATUS_ORDER, togg
 import type { ViewName } from './filter'
 import { checkMerge, mergePr, METHOD_LABEL } from './merge'
 import { itemKey } from './model'
-import type { Activity, Followed, FollowedItem, Forge, Item, MergeMethod, MergeState, Page, Role, Status } from './model'
+import type { Activity, Followed, FollowedItem, Forge, Item, MergeMethod, MergeState, Page, Role, SessionRow, SessionState, Status } from './model'
 import { refresh } from './refresh'
+import { cleanTitle, openSession, readSessions, removeSession, setSessionState, touchSession } from './sessions'
 import { pruneTimelog, recordTurn, startTimelog } from './timelog'
 
 const PANE = 'forge-desk'
@@ -24,6 +25,8 @@ const FOLLOWED_ITEMS_KEY = 'followed-items-1'
 // Bumped when a feed line gained its issue or PR number: an unchanged GitHub feed is never read again.
 const ACTIVITY_KEY = 'activity-cache-2'
 const ACTIVITY_MS = 2 * 60 * 1000
+// The other sessions' rows are local files: read them often.
+const SESSIONS_MS = 10 * 1000
 const MAX_EVENTS = 100
 // The browser board, under the home folder.
 const BOARD_PATH = '.claude/forge-desk/desk.html'
@@ -54,6 +57,8 @@ const NO_MERGE: MergeState = { key: '', phase: 'checking', text: '', methods: []
 const merging = atom({ plugin: 'forge-desk', key: 'merging' } as const, NO_MERGE, { shape: 'merging-1' })
 // The key of the desk row whose details are open; '' for none.
 const expanded = atom({ plugin: 'forge-desk', key: 'expanded' } as const, '', { shape: 'expanded-1' })
+// The other Claude sessions on this machine, those waiting for me first.
+const sessions = atom({ plugin: 'forge-desk', key: 'sessions' } as const, [], { shape: 'sessions-1' })
 
 // One glyph each, so the switch and the board fit in two small buttons. The switch shows where it leads.
 const PAGE_ICON: Record<Page, string> = { desk: '📋', activities: '⚡' }
@@ -69,6 +74,9 @@ const STATUS_COLOR: Record<Status, string> = {
   ready: 'green', review: 'blue', mentioned: 'green', inprogress: 'cyan', todo: 'white', waiting: 'yellow', stalled: 'red', tobeassigned: 'magenta',
 }
 const FORGE_LABEL: Record<Forge, string> = { github: 'GH', forgejo: 'FJ' }
+// What a waiting session waits on; a running one says nothing.
+const SESSION_LABEL: Record<SessionState, string> = { running: '', question: 'question', permission: 'permission', done: 'turn done' }
+const SESSION_COLOR: Record<SessionState, string> = { running: 'blue', question: 'yellow', permission: 'yellow', done: 'gray' }
 
 // The last list fetched, kept across sessions so the pane opens full.
 type SavedList = { savedAt: number; items: Item[] }
@@ -78,6 +86,7 @@ type SavedActivity = { savedAt: number; cache: ActivityCache }
 // The automatic refreshes; a reload of the module starts new ones.
 let timer: Timer | undefined
 let activityTimer: Timer | undefined
+let sessionTimer: Timer | undefined
 // A follow clicked while a refresh runs: that refresh did not read it, another one follows.
 let isReloadAgain = false
 
@@ -130,6 +139,17 @@ async function reload($: EngineInterface): Promise<{ count: number; errors: stri
 
     return { count: 0, errors: [String(error)] }
   }
+}
+
+/** Rereads the other sessions' rows into the pane. */
+async function reloadSessions($: EngineInterface): Promise<void> {
+  const rows = await readSessions($)
+  await update($, sessions, () => rows)
+}
+
+/** Publishes this session's state; a failure costs the row, never the turn. */
+function publish($: EngineInterface, write: Promise<void>): Promise<void> {
+  return write.catch(error => $.ui.log(`forge-desk: session row not written: ${String(error)}`, { to: 'debug' }))
 }
 
 async function saveFollowedItems($: EngineInterface, list: FollowedItem[]): Promise<void> {
@@ -268,6 +288,10 @@ export const register: Register = on => {
     timer = $.clock.every(REFRESH_MS, () => void reload($))
     activityTimer?.cancel()
     activityTimer = $.clock.every(ACTIVITY_MS, () => void reloadActivities($))
+    const readRows = () => void reloadSessions($).catch(error => $.ui.log(`forge-desk: sessions not read: ${String(error)}`, { to: 'debug' }))
+    readRows()
+    sessionTimer?.cancel()
+    sessionTimer = $.clock.every(SESSIONS_MS, readRows)
     void pruneTimelog($).catch(error => $.ui.log(`forge-desk: time log sessions not pruned: ${String(error)}`, { to: 'debug' }))
 
     return next(e)
@@ -277,6 +301,7 @@ export const register: Register = on => {
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
       await startTimelog($, e.text).catch(error => $.ui.log(`forge-desk: time log not started: ${String(error)}`, { to: 'debug' }))
+      await publish($, setSessionState($, 'running', e.text))
     }
 
     return next(e)
@@ -286,9 +311,32 @@ export const register: Register = on => {
     const result = await next(e)
     if (e.agentId === undefined) {
       await recordTurn($, e.durationMs).catch(error => $.ui.log(`forge-desk: time log not written: ${String(error)}`, { to: 'debug' }))
+      await publish($, setSessionState($, 'done'))
     }
 
     return result
+  })
+
+  // The session waits for me while a question is open; any call ending puts it back to running.
+  on('tool.call', async ($, e, next) => {
+    if (e.tool === 'AskUserQuestion') await publish($, setSessionState($, 'question'))
+    const result = await next(e)
+    await publish($, touchSession($))
+
+    return result
+  })
+
+  // Heard as the permission dialog opens; the call it holds, once answered, ends in tool.call above.
+  on('classic.PermissionRequest', async ($, e, next) => {
+    await publish($, setSessionState($, 'permission'))
+
+    return next(e)
+  })
+
+  on('session.end', async ($, e, next) => {
+    await publish($, removeSession($, e.sessionId))
+
+    return next(e)
   })
 
   // The desktop app attaches after session.start: seat the pane there if it still waits.
@@ -417,10 +465,63 @@ export const register: Register = on => {
     // A filter that is no view stays visible as a hint while the rows are folded.
     const filtersLabel = `${isOpen ? '▾' : '▸'} Filters${!isOpen && !active ? ' · custom' : ''}`
     const setFilter = (change: Partial<typeof chosen>) => void update($, filter, now => ({ ...now, ...change }))
+    const others = await read($, sessions)
+    const card = e.surface === 'desktop' ? { borderStyle: 'round' as const, borderDimColor: true } : {}
+    // A session opened on an issue or PR of the desk links it, when the desk holds it.
+    const sessionItem = (row: SessionRow) => all.find(item => `${item.repo}#${item.number}` === row.item)
+    const sessionRow = (row: SessionRow) => {
+      const key = `session:${row.id}`
+      const item = sessionItem(row)
+
+      return (
+        <Box key={key} flexDirection="column" {...card}>
+          <Box flexDirection="row" columnGap={1}>
+            <Text color={SESSION_COLOR[row.state]}>●</Text>
+            <Box flexGrow={1} flexShrink={1} minWidth={0}>
+              {row.link
+                ? (
+                  <Button key={`open:${key}`} plain onPress={() => void openSession($, row)}>
+                    <Text wrap="truncate-end">{cleanTitle(row.title) || row.project}</Text>
+                  </Button>
+                  )
+                : <Text wrap="truncate-end">{cleanTitle(row.title) || row.project}</Text>}
+            </Box>
+            {row.state !== 'running' && <Text color={SESSION_COLOR[row.state]}>{SESSION_LABEL[row.state]}</Text>}
+            <Text dimColor>{getAge(new Date(row.since).toISOString(), now)}</Text>
+            <Button key={`row:${key}`} plain onPress={() => void update($, expanded, now => (now === key ? '' : key))}>
+              {open === key ? '▾' : '▸'}
+            </Button>
+          </Box>
+          <Box flexDirection="column" paddingLeft={2} display={open === key ? 'flex' : 'none'}>
+            <Text dimColor wrap="truncate-end">{`${row.project} · ${row.cwd}`}</Text>
+            {row.item !== '' && (item ? <Text><Link href={item.url}>{row.item}</Link></Text> : <Text dimColor>{row.item}</Text>)}
+          </Box>
+        </Box>
+      )
+    }
+    const sessionGroup = (key: string, label: string, rows: SessionRow[]) =>
+      rows.length > 0 && (
+        <Box key={key} flexDirection="column">
+          <Text bold>{`${label} · ${rows.length}`}</Text>
+          {rows.map(sessionRow)}
+        </Box>
+      )
 
     return (
       <Box flexDirection="column" gap={1}>
-        {header(
+        {header(null, { key: 'refresh', isLoading: state.isLoading, onPress: () => void reload($) })}
+        {sessionGroup('sessions-waiting', 'Waiting for you', others.filter(row => row.state !== 'running'))}
+        {sessionGroup('sessions-running', 'Running', others.filter(row => row.state === 'running'))}
+        {// Everything below, views and filters included, is about the issues and PRs.
+        }
+        <Box key="items-heading" flexDirection="row" columnGap={1}>
+          <Text bold>Issues and PRs</Text>
+          <Text dimColor wrap="truncate-end">
+            {state.isLoading && all.length === 0
+              ? 'Loading…'
+              : `${shown.length} of ${all.length}` + (state.refreshedAt ? ` · updated ${getAge(new Date(state.refreshedAt).toISOString(), now)} ago` : '')}
+          </Text>
+        </Box>
         <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
           {(Object.keys(VIEWS) as ViewName[]).map(view => (
             <Button
@@ -431,9 +532,7 @@ export const register: Register = on => {
               {VIEW_LABEL[view]}
             </Button>
           ))}
-        </Box>,
-        { key: 'refresh', isLoading: state.isLoading, onPress: () => void reload($) },
-        )}
+        </Box>
         <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
           <Button key="filters" plain onPress={() => void update($, showFilters, now => !now)}>{filtersLabel}</Button>
           {// mobile draws no Input: the text filter stays out there
@@ -491,11 +590,6 @@ export const register: Register = on => {
         {state.errors.map(error => (
           <Text color="red" wrap="truncate-end">{error}</Text>
         ))}
-        <Text dimColor>
-          {state.isLoading && all.length === 0
-            ? 'Loading…'
-            : `${shown.length} of ${all.length}` + (state.refreshedAt ? ` · updated ${getAge(new Date(state.refreshedAt).toISOString(), now)} ago` : '')}
-        </Text>
         <Box flexDirection="column">
           {shown.slice(0, MAX_ROWS).map(item => (
             // One line per item; a click on its title opens the details and actions, kept open while it merges.
@@ -504,7 +598,7 @@ export const register: Register = on => {
             <Box
               key={itemKey(item)}
               flexDirection="column"
-              {...(e.surface === 'desktop' ? { borderStyle: 'round', borderDimColor: true } : {})}
+              {...card}
             >
               <Box flexDirection="row" columnGap={1}>
                 <Text color={STATUS_COLOR[item.status]}>●</Text>

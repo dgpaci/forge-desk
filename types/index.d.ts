@@ -88,6 +88,25 @@ export type MergeState = {
   deleteBranch: boolean
 }
 
+// Where a Claude session on this machine stands: mid-turn, or waiting for me on a question,
+// a permission prompt, or a finished turn.
+export type SessionState = 'running' | 'question' | 'permission' | 'done'
+
+// One Claude session, as it published itself under ~/.claude/forge-desk/sessions. `item` is the
+// `owner/repo#n` a desk action opened it on, '' otherwise. `link` opens it in Claude Desktop, ''
+// outside it. `since` is when `state` began, `seenAt` when the session last wrote the row.
+export type SessionRow = {
+  id: string
+  title: string
+  project: string
+  cwd: string
+  item: string
+  link: string
+  state: SessionState
+  since: number
+  seenAt: number
+}
+
 declare module 'claude-code' {
   interface PluginState {
     'forge-desk': {
@@ -103,6 +122,7 @@ declare module 'claude-code' {
       followedItems: Shaped<FollowedItem[]>
       merging: Shaped<MergeState>
       expanded: Shaped<string>
+      sessions: Shaped<SessionRow[]>
     }
   }
 }

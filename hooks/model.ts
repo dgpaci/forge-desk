@@ -1,6 +1,6 @@
 import type { Item, Role } from '../types'
 
-export type { Activity, Filter, Followed, FollowedItem, Forge, Item, Kind, MergeMethod, MergeState, Meta, Page, ReviewDecision, Role, Status } from '../types'
+export type { Activity, Filter, Followed, FollowedItem, Forge, Item, Kind, MergeMethod, MergeState, Meta, Page, ReviewDecision, Role, SessionRow, SessionState, Status } from '../types'
 
 export type Clause = 'assigned' | 'created' | 'prAssigned' | 'prCreated' | 'reviews' | 'mentioned'
 
