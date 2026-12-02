@@ -8,7 +8,9 @@ requests across **GitHub** and **Forgejo** (`hub.genro.com`).
 New here? Read the [guide](docs/guide.md): what the statuses mean and a worked flow from
 assignment to merge, with screenshots.
 
-Columns: forge, repo, title, last update, assignee, status.
+Each item is one line: a dot colored by its status, `repo#number`, the title (cut with an ellipsis
+when long) and its last update. A click on the title opens its details: the full title as a link,
+the status, forge, owner/repo, kind and assignee, and its actions.
 
 Statuses say whose move it is, most urgent first:
 
@@ -44,8 +46,9 @@ why not. On the browser board, Merge still opens a session. A `stalled` item off
 Get an update and Nudge. A `mentioned` item offers Discuss, then its main action when it is yours
 beyond the mention.
 
-At the top right of the pane, one button switches between the desk and Activities, showing the icon
-of the page it leads to (📋 desk, ⚡ Activities); beside it, 🌐 opens the same board as a local page,
+At the top right of the pane, 🔄 refreshes the page (⏳ while it runs); beside it, one button switches
+between the desk and Activities, showing the icon of the page it leads to (📋 desk, ⚡ Activities),
+and 🌐 opens the same board as a local page,
 `~/.claude/forge-desk/desk.html`, rewritten on every refresh. There too every action opens a new
 Desktop session. The page holds no token.
 
