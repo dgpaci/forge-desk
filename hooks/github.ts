@@ -55,7 +55,7 @@ type TimelineNode = {
   commit?: { oid: string } | null
   source?: { __typename: string }
 }
-type Node = {
+export type GithubNode = {
   __typename: 'Issue' | 'PullRequest'
   number: number
   title: string
@@ -74,6 +74,7 @@ type Node = {
   comments?: { nodes: { url: string; body: string; author: Login }[] }
   state?: string
 }
+type Node = GithubNode
 type Search = { issueCount: number; nodes: Node[] }
 export type GithubResponse = {
   data?: { viewer: { login: string } } & Record<string, Search | { login: string } | { issueOrPullRequest: Node | null } | null>
@@ -91,7 +92,7 @@ const isLinkingPr = (event: TimelineNode): boolean =>
 const DECISION: Record<string, ReviewState['reviewDecision']> = { APPROVED: 'approved', CHANGES_REQUESTED: 'changes', REVIEW_REQUIRED: 'required' }
 
 // UNKNOWN mergeability is still being computed: only a known conflict counts. No checks at all is green.
-function reviewOf(node: Node): ReviewState {
+export function reviewOf(node: Node): ReviewState {
   if (node.__typename !== 'PullRequest') return NO_REVIEW
   const rollup = node.commits?.nodes[0]?.commit.statusCheckRollup
 
