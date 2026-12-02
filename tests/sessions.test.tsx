@@ -135,11 +135,15 @@ test('the pane shows the other sessions grouped, the waiting ones first', async 
     [`${DESKTOP}/local_9.json`]: JSON.stringify({ sessionId: 'local_9', cliSessionId: 'old', title: 'Desk presence recording' }),
     [`${DESKTOP}/waiting-input/local_9.json`]: JSON.stringify({ entries: [{ msg: { session_id: 'old' } }] }),
     // Paused by Desktop, its row outlived its process: it still waits for me.
-    [`${DIR}/paused.json`]: JSON.stringify(row('paused', { title: 'Plugin chat refresh', state: 'done', since: T0 - 2 * MINUTE })),
+    [`${DIR}/paused.json`]: JSON.stringify(row('paused', { link: 'claude://claude.ai/epitaxy/local_p', title: 'Plugin chat refresh', state: 'done', since: T0 - 2 * MINUTE })),
     [`${DESKTOP}/local_p.json`]: JSON.stringify({ sessionId: 'local_p', cliSessionId: 'paused', title: 'Plugin chat refresh', isArchived: false }),
     // Archived in Desktop: gone, its row with it.
-    [`${DIR}/archived.json`]: JSON.stringify(row('archived', { title: 'Old probe', state: 'done' })),
+    [`${DIR}/archived.json`]: JSON.stringify(row('archived', { link: 'claude://claude.ai/epitaxy/local_x', title: 'Old probe', state: 'done' })),
     [`${DESKTOP}/local_x.json`]: JSON.stringify({ sessionId: 'local_x', cliSessionId: 'archived', title: 'Old probe', isArchived: true }),
+    // A clear: the Desktop session goes on under a new id, its old row left behind.
+    [`${DIR}/cleared.json`]: JSON.stringify(row('cleared', { link: 'claude://claude.ai/epitaxy/local_c', title: 'wf:write-workflow', state: 'done' })),
+    [`${DIR}/current.json`]: JSON.stringify(row('current', { link: 'claude://claude.ai/epitaxy/local_c', title: 'wf:write-workflow', state: 'done' })),
+    [`${DESKTOP}/local_c.json`]: JSON.stringify({ sessionId: 'local_c', cliSessionId: 'current', title: 'Foreman' }),
   }
   const { opened } = setUp(on, 'self', files)
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -152,7 +156,10 @@ test('the pane shows the other sessions grouped, the waiting ones first', async 
     props: { title: 'Forge desk', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
   })
 
-  expect((await ui.find({ key: 'sessions-waiting' }))?.text).toContain('Waiting for you · 3')
+  expect((await ui.find({ key: 'sessions-waiting' }))?.text).toContain('Waiting for you · 4')
+  expect((await ui.find({ key: 'session:current' }))?.text).toContain('Foreman')
+  expect(await ui.find({ key: 'session:cleared' })).toBeUndefined()
+  expect(`${DIR}/cleared.json` in files).toBe(false)
   expect((await ui.find({ key: 'sessions-waiting' }))?.text).toContain('Plugin chat refresh')
   expect(await ui.find({ key: 'session:archived' })).toBeUndefined()
   expect(`${DIR}/archived.json` in files).toBe(false)
@@ -163,6 +170,13 @@ test('the pane shows the other sessions grouped, the waiting ones first', async 
   expect(await ui.find({ key: 'session:self' })).toBeUndefined()
   expect(`${DIR}/dead.json` in files).toBe(false)
   expect((await ui.find({ key: 'items-heading' }))?.text).toMatch(/^Issues and PRs.*0 of 0 · updated 0m ago$/)
+
+  // A waiting session is taken off the desk with its X; a running one has none.
+  expect(await ui.find({ key: 'dismiss:session:b' })).toBeUndefined()
+  await ui.press({ key: 'dismiss:session:paused' })
+  expect(await ui.find({ key: 'session:paused' })).toBeUndefined()
+  expect(`${DIR}/paused.json` in files).toBe(false)
+  expect((await ui.find({ key: 'sessions-waiting' }))?.text).toContain('Waiting for you · 3')
 
   // A click on its name brings the session up in Desktop.
   await ui.press({ key: 'open:session:a' })

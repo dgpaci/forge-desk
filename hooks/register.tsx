@@ -12,7 +12,7 @@ import { checkMerge, mergePr, METHOD_LABEL } from './merge'
 import { itemKey } from './model'
 import type { Activity, Followed, FollowedItem, Forge, Item, MergeMethod, MergeState, Page, Role, SessionRow, SessionState, Status } from './model'
 import { refresh } from './refresh'
-import { cleanTitle, endSession, openSession, readSessions, setSessionState, touchSession } from './sessions'
+import { cleanTitle, endSession, openSession, readSessions, removeSession, setSessionState, touchSession } from './sessions'
 import { pruneTimelog, recordTurn, startTimelog } from './timelog'
 
 const PANE = 'forge-desk'
@@ -145,6 +145,12 @@ async function reload($: EngineInterface): Promise<{ count: number; errors: stri
 async function reloadSessions($: EngineInterface): Promise<void> {
   const rows = await readSessions($)
   await update($, sessions, () => rows)
+}
+
+/** Takes a waiting session off the desk; its next turn writes the row again. */
+async function dismissSession($: EngineInterface, id: string): Promise<void> {
+  await removeSession($, id)
+  await reloadSessions($)
 }
 
 /** Publishes this session's state; a failure costs the row, never the turn. */
@@ -491,6 +497,7 @@ export const register: Register = on => {
             <Button key={`row:${key}`} plain onPress={() => void update($, expanded, now => (now === key ? '' : key))}>
               {open === key ? '▾' : '▸'}
             </Button>
+            {row.state !== 'running' && <Button key={`dismiss:${key}`} plain onPress={() => void dismissSession($, row.id)}>✕</Button>}
           </Box>
           <Box flexDirection="column" paddingLeft={2} display={open === key ? 'flex' : 'none'}>
             <Text dimColor wrap="truncate-end">{`${row.project} · ${row.cwd}`}</Text>
