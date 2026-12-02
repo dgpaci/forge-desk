@@ -58,13 +58,18 @@ Above the grid, the desk lists the other Claude sessions on this machine: **Wait
 (a question open, a permission prompt, or a finished turn), the longest wait on top, then
 **Running**. Each row shows the session's name (the desk's title when a desk action opened it,
 else its first prompt's first line) and how long it has stood so. A click on the name brings the
-session up in Claude Desktop; `▸` shows its folder and the issue or PR it was opened on. The
-issues and PRs follow under their own heading, with the views and filters.
+session up in Claude Desktop; `▸` shows its folder and the issue or PR it was opened on; `✕`, on a
+waiting row, takes the session off the desk until its next turn. The issues and PRs follow under
+their own heading, with the views and filters.
 
 Every session the mod runs in writes its own row to `~/.claude/forge-desk/sessions/<id>.json`
-on each change of state, and removes it when it ends; the pane reads the folder every 10 seconds.
-A running row silent for 30 minutes, or a waiting one older than 3 days, is dropped. Sessions
-without the mod (cloud sessions) are not seen.
+on each change of state; the pane reads the folder every 10 seconds. A row is removed when its
+session ends for good (`/clear`, exit, logout, resume), when Claude Desktop marks the session
+archived, and when a clear in Desktop moved the session on to another id. A session Desktop pauses
+to free memory keeps its row: it still waits for you, and a turn the pause cut short shows as
+done. A running row silent for 30 minutes, or a waiting one older than 3 days, is dropped.
+Sessions without the mod (cloud sessions) are not seen. A session keeps the version of the mod it
+started with: a change to the mod reaches an open session when it restarts.
 
 The link and the title come from Claude Desktop's own session files
 (`~/Library/Application Support/Claude/claude-code-sessions/`), so a session still running an

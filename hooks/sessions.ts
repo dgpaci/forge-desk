@@ -173,23 +173,36 @@ async function readDesktop($: EngineInterface, path: string): Promise<DesktopSes
   }
 }
 
+/** Desktop's file of the session its `link` brings up; '' for a row written without one. */
+function getLinkedFile(dir: string, row: SessionRow): string {
+  // An earlier version wrote rows without the field.
+  const link = row.link ?? ''
+  const localId = link.startsWith(`${SESSION_LINK}local_`) ? link.slice(SESSION_LINK.length) : ''
+
+  return localId ? `${dir}/${localId}.json` : ''
+}
+
 /**
- * `rows` with the link and the title Claude Desktop holds for them, where it holds any; the rows of
- * sessions archived there are left out and their files removed.
+ * `rows` with the link and the title Claude Desktop holds for them, where it holds any. Left out,
+ * their files removed: the rows of sessions archived there, and those of a session that went on
+ * under another id (a clear), which Desktop's file no longer names.
  */
 export async function enrichFromDesktop($: EngineInterface, rows: SessionRow[]): Promise<SessionRow[]> {
   const dir = await getDesktopDir($)
   if (!dir || rows.length === 0) return rows
-  await findDesktopFiles($, dir, rows.map(row => row.id))
+  // A row written by an earlier version has no link: its file is searched for.
+  await findDesktopFiles($, dir, rows.filter(row => !getLinkedFile(dir, row)).map(row => row.id))
 
   const enriched = await Promise.all(rows.map(async row => {
-    const path = desktopFiles.get(row.id)
+    const linked = getLinkedFile(dir, row)
+    const path = linked || desktopFiles.get(row.id)
     const found = path ? await readDesktop($, path) : undefined
-    if (found?.cliSessionId !== row.id) return row
-    if (found.isArchived === true) {
+    const isSuperseded = linked !== '' && typeof found?.cliSessionId === 'string' && found.cliSessionId !== row.id
+    if (found?.isArchived === true || isSuperseded) {
       await $.process.run(['rm', '-f', await getPath($, row.id)])
       return undefined
     }
+    if (found?.cliSessionId !== row.id) return row
     const link = typeof found.sessionId === 'string' && found.sessionId.startsWith('local_') ? `${SESSION_LINK}${found.sessionId}` : row.link
     const title = typeof found.title === 'string' && found.title.trim() !== '' ? found.title : row.title
 
