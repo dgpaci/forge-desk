@@ -59,6 +59,8 @@ const expanded = atom({ plugin: 'forge-desk', key: 'expanded' } as const, '', { 
 const PAGE_ICON: Record<Page, string> = { desk: '📋', activities: '⚡' }
 const OTHER_PAGE: Record<Page, Page> = { desk: 'activities', activities: 'desk' }
 const BROWSER_ICON = '🌐'
+const REFRESH_ICON = '🔄'
+const REFRESHING_ICON = '⏳'
 const ROLE_LABEL: Record<Role, string> = {
   assignee: 'assigned to me', author: 'created by me', reviewer: 'review requested', mentioned: 'mentions me', following: 'followed',
 }
@@ -321,11 +323,15 @@ export const register: Register = on => {
     const { Box, Text, Button, Link } = elements
     const current = await read($, page)
     const now = await $.clock.now()
-    // The page's own controls on the left, the page switch and the board on the right.
-    const header = (left: JSX.Element) => (
+    // The page's own controls on the left; its refresh, the page switch and the board on the right, as icons.
+    // The icons sit `xs` apart: a whole cell, as before, is too wide on desktop, and none leaves them touching.
+    const header = (left: JSX.Element | null, refresh: { key: string; isLoading: boolean; onPress: () => void }) => (
       <Box key="header" flexDirection="row" justifyContent="space-between" columnGap={1}>
-        {left}
-        <Box flexDirection="row" columnGap={1}>
+        {left ?? <Box />}
+        <Box flexDirection="row" columnGap="xs">
+          <Button key={refresh.key} variant="secondary" onPress={refresh.onPress}>
+            {refresh.isLoading ? REFRESHING_ICON : REFRESH_ICON}
+          </Button>
           <Button key="page" variant="secondary" onPress={() => void update($, page, () => OTHER_PAGE[current])}>
             {PAGE_ICON[OTHER_PAGE[current]]}
           </Button>
@@ -343,11 +349,7 @@ export const register: Register = on => {
 
       return (
         <Box flexDirection="column" gap={1}>
-          {header(
-            <Button key="activity-refresh" variant="secondary" onPress={() => void reloadActivities($)}>
-              {feedState.isLoading ? 'Refreshing…' : 'Refresh'}
-            </Button>,
-          )}
+          {header(null, { key: 'activity-refresh', isLoading: feedState.isLoading, onPress: () => void reloadActivities($) })}
           {// mobile draws no Input nor Select: the followed list is edited on desktop
           }
           {'Input' in elements && 'Select' in elements && (
@@ -429,10 +431,8 @@ export const register: Register = on => {
               {VIEW_LABEL[view]}
             </Button>
           ))}
-          <Button key="refresh" variant="secondary" onPress={() => void reload($)}>
-            {state.isLoading ? 'Refreshing…' : 'Refresh'}
-          </Button>
         </Box>,
+        { key: 'refresh', isLoading: state.isLoading, onPress: () => void reload($) },
         )}
         <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
           <Button key="filters" plain onPress={() => void update($, showFilters, now => !now)}>{filtersLabel}</Button>
