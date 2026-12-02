@@ -81,10 +81,7 @@ export function renderBoard(input: BoardInput): string {
   <div id="errors"></div>
   <p class="dim" id="summary"></p>
 </header>
-<table>
-  <thead><tr><th>Status</th><th>Forge</th><th>Repo</th><th>Title</th><th>Updated</th><th>Assignee</th><th></th></tr></thead>
-  <tbody id="rows"></tbody>
-</table>
+<div class="rows" id="rows"></div>
 </section>
 <section id="activities">
   <p class="dim" id="followed"></p>
@@ -129,7 +126,19 @@ td.status { font-family: ui-monospace, monospace; white-space: nowrap; }
 td.ready { font-weight: 700; }
 a { color: var(--on); text-decoration: none; }
 a:hover { text-decoration: underline; }
-td.actions a { margin-right: 10px; white-space: nowrap; }
+/* The desk: one line per item, its details opened by a click on it, as in the pane. */
+.rows { display: flex; flex-direction: column; gap: 4px; }
+.row { border: 1px solid var(--line); border-radius: 10px; padding: 5px 10px; }
+button.line { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; border-radius: 0; background: none; padding: 0; text-align: left; }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.ref { color: var(--dim); font-size: 12px; white-space: nowrap; }
+.title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row.open .title { font-weight: 600; }
+.age { color: var(--dim); white-space: nowrap; }
+.details { padding: 4px 0 2px 16px; }
+.details a.full { display: block; }
+.details .meta { color: var(--dim); }
+.details .actions a { margin-right: 10px; white-space: nowrap; }
 @media (max-width: 720px) { thead { display: none; } tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
   td { display: inline-block; border: 0; padding: 2px 6px; } }
 `
@@ -147,6 +156,10 @@ let isOpen = false
 try { isOpen = localStorage.getItem('forge-desk.showFilters') === '1' } catch {}
 const PAGE_ICON = { desk: '📋', activities: '⚡' }
 const PAGE_LABEL = { desk: 'Forge desk', activities: 'Activities' }
+// The row whose details are open; kept across the page's own reloads.
+let open = ''
+try { open = sessionStorage.getItem('forge-desk.open') ?? '' } catch {}
+const setOpen = key => { open = key; try { sessionStorage.setItem('forge-desk.open', key) } catch {}; draw() }
 let page = 'desk'
 try { page = localStorage.getItem('forge-desk.page') === 'activities' ? 'activities' : 'desk' } catch {}
 
@@ -216,15 +229,22 @@ function draw() {
   const shown = data.rows.filter(row => matchesExceptStatus(row) && allows(filter.statuses, row.status))
     .sort((a, b) => data.statuses.indexOf(a.status) - data.statuses.indexOf(b.status) || b.updatedAt.localeCompare(a.updatedAt))
   document.getElementById('summary').textContent = shown.length + ' of ' + data.rows.length + ' · updated ' + new Date(data.refreshedAt).toLocaleString()
-  document.getElementById('rows').replaceChildren(...shown.map(row => el('tr', {},
-    el('td', { className: 'status ' + row.status, style: 'color: var(--' + row.status + ')', textContent: row.status }),
-    el('td', { textContent: FORGE_LABEL[row.forge] }),
-    el('td', { textContent: row.repo + '#' + row.number }),
-    el('td', {}, el('a', { href: row.url, target: '_blank', rel: 'noopener', textContent: row.title }), el('span', { className: 'dim', textContent: ' · ' + row.kind })),
-    el('td', { className: 'dim', textContent: row.age }),
-    el('td', { textContent: row.assignees.join(', ') || 'unassigned' }),
-    el('td', { className: 'actions' }, ...row.actions.map(action => el('a', { href: action.href, textContent: action.label }))),
-  )))
+  document.getElementById('rows').replaceChildren(...shown.map(row => {
+    const isOpen = row.key === open
+    const line = el('button', { className: 'line', onclick: () => setOpen(isOpen ? '' : row.key) },
+      el('span', { className: 'dot', style: 'background: var(--' + row.status + ')' }),
+      el('span', { className: 'ref', textContent: row.repo.split('/').pop() + '#' + row.number }),
+      el('span', { className: 'title', textContent: row.title }),
+      el('span', { className: 'age', textContent: row.age }),
+    )
+    line.setAttribute('aria-expanded', String(isOpen))
+    if (!isOpen) return el('div', { className: 'row' }, line)
+    return el('div', { className: 'row open' }, line, el('div', { className: 'details' },
+      el('a', { className: 'full', href: row.url, target: '_blank', rel: 'noopener', textContent: row.title }),
+      el('div', { className: 'meta', textContent: [row.status, FORGE_LABEL[row.forge] + ' ' + row.repo, row.kind, row.assignees.join(', ') || 'unassigned'].join(' · ') }),
+      el('div', { className: 'actions' }, ...row.actions.map(action => el('a', { href: action.href, textContent: action.label }))),
+    ))
+  }))
 }
 
 document.getElementById('toggle').onclick = () => {

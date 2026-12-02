@@ -52,11 +52,15 @@ const followDraft = atom({ plugin: 'forge-desk', key: 'followDraft' } as const, 
 const followedItems = atom({ plugin: 'forge-desk', key: 'followedItems' } as const, [], { shape: 'followed-items-1' })
 const NO_MERGE: MergeState = { key: '', phase: 'checking', text: '', methods: [], preferred: '', sha: '', deleteBranch: false }
 const merging = atom({ plugin: 'forge-desk', key: 'merging' } as const, NO_MERGE, { shape: 'merging-1' })
+// The key of the desk row whose details are open; '' for none.
+const expanded = atom({ plugin: 'forge-desk', key: 'expanded' } as const, '', { shape: 'expanded-1' })
 
 // One glyph each, so the switch and the board fit in two small buttons. The switch shows where it leads.
 const PAGE_ICON: Record<Page, string> = { desk: '📋', activities: '⚡' }
 const OTHER_PAGE: Record<Page, Page> = { desk: 'activities', activities: 'desk' }
 const BROWSER_ICON = '🌐'
+const REFRESH_ICON = '🔄'
+const REFRESHING_ICON = '⏳'
 const ROLE_LABEL: Record<Role, string> = {
   assignee: 'assigned to me', author: 'created by me', reviewer: 'review requested', mentioned: 'mentions me', following: 'followed',
 }
@@ -319,11 +323,15 @@ export const register: Register = on => {
     const { Box, Text, Button, Link } = elements
     const current = await read($, page)
     const now = await $.clock.now()
-    // The page's own controls on the left, the page switch and the board on the right.
-    const header = (left: JSX.Element) => (
+    // The page's own controls on the left; its refresh, the page switch and the board on the right, as icons.
+    // The icons sit `xs` apart: a whole cell, as before, is too wide on desktop, and none leaves them touching.
+    const header = (left: JSX.Element | null, refresh: { key: string; isLoading: boolean; onPress: () => void }) => (
       <Box key="header" flexDirection="row" justifyContent="space-between" columnGap={1}>
-        {left}
-        <Box flexDirection="row" columnGap={1}>
+        {left ?? <Box />}
+        <Box flexDirection="row" columnGap="xs">
+          <Button key={refresh.key} variant="secondary" onPress={refresh.onPress}>
+            {refresh.isLoading ? REFRESHING_ICON : REFRESH_ICON}
+          </Button>
           <Button key="page" variant="secondary" onPress={() => void update($, page, () => OTHER_PAGE[current])}>
             {PAGE_ICON[OTHER_PAGE[current]]}
           </Button>
@@ -341,11 +349,7 @@ export const register: Register = on => {
 
       return (
         <Box flexDirection="column" gap={1}>
-          {header(
-            <Button key="activity-refresh" variant="secondary" onPress={() => void reloadActivities($)}>
-              {feedState.isLoading ? 'Refreshing…' : 'Refresh'}
-            </Button>,
-          )}
+          {header(null, { key: 'activity-refresh', isLoading: feedState.isLoading, onPress: () => void reloadActivities($) })}
           {// mobile draws no Input nor Select: the followed list is edited on desktop
           }
           {'Input' in elements && 'Select' in elements && (
@@ -409,6 +413,7 @@ export const register: Register = on => {
     const active = getActiveView(chosen)
     const isOpen = await read($, showFilters)
     const merge = await read($, merging)
+    const open = await read($, expanded)
     // A filter that is no view stays visible as a hint while the rows are folded.
     const filtersLabel = `${isOpen ? '▾' : '▸'} Filters${!isOpen && !active ? ' · custom' : ''}`
     const setFilter = (change: Partial<typeof chosen>) => void update($, filter, now => ({ ...now, ...change }))
@@ -426,10 +431,8 @@ export const register: Register = on => {
               {VIEW_LABEL[view]}
             </Button>
           ))}
-          <Button key="refresh" variant="secondary" onPress={() => void reload($)}>
-            {state.isLoading ? 'Refreshing…' : 'Refresh'}
-          </Button>
         </Box>,
+        { key: 'refresh', isLoading: state.isLoading, onPress: () => void reload($) },
         )}
         <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
           <Button key="filters" plain onPress={() => void update($, showFilters, now => !now)}>{filtersLabel}</Button>
@@ -493,15 +496,38 @@ export const register: Register = on => {
             ? 'Loading…'
             : `${shown.length} of ${all.length}` + (state.refreshedAt ? ` · updated ${getAge(new Date(state.refreshedAt).toISOString(), now)} ago` : '')}
         </Text>
-        <Box flexDirection="column" gap={1}>
+        <Box flexDirection="column">
           {shown.slice(0, MAX_ROWS).map(item => (
-            <Box key={itemKey(item)} flexDirection="column">
+            // One line per item; a click on its title opens the details and actions, kept open while it merges.
+            // A rounded card on desktop, with no gap between cards: its border already costs a cell above and below.
+            // The terminal would spend those two lines per row too, so it draws none.
+            <Box
+              key={itemKey(item)}
+              flexDirection="column"
+              {...(e.surface === 'desktop' ? { borderStyle: 'round', borderDimColor: true } : {})}
+            >
               <Box flexDirection="row" columnGap={1}>
-                <Text color={STATUS_COLOR[item.status]} bold={item.status === 'ready'} mono>{item.status.padEnd(12)}</Text>
-                <Link href={item.url}>{item.title}</Link>
+                <Text color={STATUS_COLOR[item.status]}>●</Text>
+                <Text dimColor size="footnote">{`${item.repo.split('/').pop()}#${item.number}`}</Text>
+                <Box flexGrow={1} flexShrink={1} minWidth={0}>
+                  <Button
+                    key={`row:${itemKey(item)}`}
+                    plain
+                    onPress={() => void update($, expanded, now => (now === itemKey(item) ? '' : itemKey(item)))}
+                  >
+                    <Text wrap="truncate-end" bold={open === itemKey(item)}>{item.title}</Text>
+                  </Button>
+                </Box>
+                <Text dimColor>{getAge(item.updatedAt, now)}</Text>
               </Box>
+              <Box
+                flexDirection="column"
+                paddingLeft={2}
+                display={open === itemKey(item) || merge.key === itemKey(item) ? 'flex' : 'none'}
+              >
+              <Text><Link href={item.url}>{item.title}</Link></Text>
               <Text dimColor wrap="truncate-end">
-                {`${FORGE_LABEL[item.forge]} ${item.repo}#${item.number} · ${item.kind} · ${getAge(item.updatedAt, now)} · ${item.assignees.join(', ') || 'unassigned'}`}
+                {`${item.status} ·${FORGE_LABEL[item.forge]} ${item.repo} · ${item.kind} · ${item.assignees.join(', ') || 'unassigned'}`}
               </Text>
               <Box flexDirection="row" columnGap={2}>
                 {getActions(item).map(action => (
@@ -536,6 +562,7 @@ export const register: Register = on => {
                   )}
                 </Box>
               )}
+              </Box>
             </Box>
           ))}
         </Box>

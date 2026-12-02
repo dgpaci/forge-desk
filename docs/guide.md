@@ -33,7 +33,8 @@ pane: it checks the PR once more, then asks which merge style to use, and that p
 assigns it to Marco.
 
 **2. The developer finds it on the desk as `todo`.** No notification to dig out: it is a row on
-Marco's desk, with **Solve** beside it. The same desk also tells him that one of his PRs is
+Marco's desk: one line with its status, repo and age, and a click on it
+opens the full title, who holds it and **Solve**. The same desk also tells him that one of his PRs is
 `ready` to merge, that Lucia is waiting for his review, and that an issue he follows has been
 `stalled` for nine days.
 
