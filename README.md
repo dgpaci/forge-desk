@@ -37,8 +37,10 @@ the others run in the current session.
 - **Discuss**, on `mentioned` items: Claude reads the thread, explains what the mention asks of you,
   discusses it and drafts the reply, posted only after your OK.
 
-A `ready` PR offers only **Merge**: the click is the go-ahead, Claude checks the PR is still
-approved, green and conflict-free, then merges it with `gh` or `fj`. A `stalled` item offers only
+A `ready` PR offers only **Merge**, which needs no session: the pane reads the PR again and, if it is
+still approved, green and conflict-free, offers the merge styles the repository allows (its default
+highlighted). Picking one merges it at once, pinned to the head just checked; otherwise the row says
+why not. On the browser board, Merge still opens a session. A `stalled` item offers only
 Get an update and Nudge. A `mentioned` item offers Discuss, then its main action when it is yours
 beyond the mention.
 

@@ -72,6 +72,22 @@ export type Activity = {
 // The two pages of the pane.
 export type Page = 'desk' | 'activities'
 
+// A merge style both forges know.
+export type MergeMethod = 'merge' | 'squash' | 'rebase'
+
+// The merge under way on one PR of the desk, by item key; '' when none. `checking` reads the PR
+// again, `confirm` offers the styles the repo allows, `running` merges, `failed` says why it did not.
+// `sha` and `deleteBranch` carry what the check saw to the merge.
+export type MergeState = {
+  key: string
+  phase: 'checking' | 'confirm' | 'running' | 'failed'
+  text: string
+  methods: MergeMethod[]
+  preferred: MergeMethod | ''
+  sha: string
+  deleteBranch: boolean
+}
+
 declare module 'claude-code' {
   interface PluginState {
     'forge-desk': {
@@ -85,6 +101,7 @@ declare module 'claude-code' {
       activityMeta: Shaped<Meta>
       followDraft: Shaped<Followed>
       followedItems: Shaped<FollowedItem[]>
+      merging: Shaped<MergeState>
     }
   }
 }

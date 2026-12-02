@@ -23,9 +23,9 @@ repositories `acme/*`, a project manager `pm-anna`, a developer `dev-marco`.
 | `stalled` | someone else's | waiting, but nothing moved for 7 days: **Nudge** |
 | `tobeassigned` | nobody's | an issue you opened that nobody has taken |
 
-Every action opens a new Claude session in your local checkout of that repository, so the
-project's own rules apply. Nothing is posted, merged or commented without your OK — except
-**Merge**, where the click is the OK.
+Every action but Merge opens a new Claude session in your local checkout of that repository, so
+the project's own rules apply. Nothing is posted or commented without your OK. **Merge** runs in the
+pane: it checks the PR once more, then asks which merge style to use, and that pick is the OK.
 
 ## A worked flow: from assignment to merge
 
@@ -52,8 +52,9 @@ Anna follows, shows `waiting` on Marco.
 ![The PM's desk](images/pm-desk.png)
 
 **5. Approved and green: `ready` for the author.** Once Anna approves and CI is green with no
-conflicts, the PR turns `ready` on Marco's desk. He clicks **Merge**: Claude checks once more
-that it is still approved, green and conflict-free, then merges.
+conflicts, the PR turns `ready` on Marco's desk. He clicks **Merge**: the pane checks once more
+that it is still approved, green and conflict-free, offers the repository's merge styles, and
+merges on his pick — no session needed.
 
 **6. Done.** The PR is merged and the issue closed: both leave the desks. Nobody has to tidy
 anything up.

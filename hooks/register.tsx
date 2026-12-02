@@ -8,8 +8,9 @@ import { renderBoard } from './board'
 import { getCheckoutMap } from './checkouts'
 import { applyFilter, getActiveView, getAge, getStatusCounts, STATUS_ORDER, toggle, VIEWS } from './filter'
 import type { ViewName } from './filter'
+import { checkMerge, mergePr, METHOD_LABEL } from './merge'
 import { itemKey } from './model'
-import type { Activity, Followed, FollowedItem, Forge, Item, Page, Role, Status } from './model'
+import type { Activity, Followed, FollowedItem, Forge, Item, MergeMethod, MergeState, Page, Role, Status } from './model'
 import { refresh } from './refresh'
 import { pruneTimelog, recordTurn, startTimelog } from './timelog'
 
@@ -49,6 +50,8 @@ const activityMeta = atom(
 )
 const followDraft = atom({ plugin: 'forge-desk', key: 'followDraft' } as const, { forge: 'forgejo', repo: '' }, { shape: 'follow-draft-1' })
 const followedItems = atom({ plugin: 'forge-desk', key: 'followedItems' } as const, [], { shape: 'followed-items-1' })
+const NO_MERGE: MergeState = { key: '', phase: 'checking', text: '', methods: [], preferred: '', sha: '', deleteBranch: false }
+const merging = atom({ plugin: 'forge-desk', key: 'merging' } as const, NO_MERGE, { shape: 'merging-1' })
 
 // One glyph each, so the switch and the board fit in two small buttons. The switch shows where it leads.
 const PAGE_ICON: Record<Page, string> = { desk: '📋', activities: '⚡' }
@@ -153,6 +156,40 @@ async function unfollowItem($: EngineInterface, item: Item): Promise<void> {
   )
 }
 
+/** Reads `item` again before merging it: still ready, the row offers the repo's merge styles; otherwise it says why not. */
+async function startMerge($: EngineInterface, item: Item): Promise<void> {
+  const key = itemKey(item)
+  const now = await read($, merging)
+  if (now.key === key && (now.phase === 'checking' || now.phase === 'running')) return
+  await update($, merging, () => ({ ...NO_MERGE, key, text: 'Checking it is still ready…' }))
+  const check = await checkMerge($, item)
+  // Another row's Merge, or Cancel, took over while the forge answered.
+  if ((await read($, merging)).key !== key) return
+  await update($, merging, (): MergeState =>
+    check.isReady
+      ? { ...NO_MERGE, key, phase: 'confirm', text: 'Merge with:', methods: check.methods, preferred: check.preferred, sha: check.sha, deleteBranch: check.deleteBranch }
+      : { ...NO_MERGE, key, phase: 'failed', text: `Not merged: ${check.reason}` },
+  )
+}
+
+/** Merges `item` with the style picked on its row; a merged PR leaves the list at once. */
+async function confirmMerge($: EngineInterface, item: Item, method: MergeMethod): Promise<void> {
+  const state = await read($, merging)
+  if (state.key !== itemKey(item) || state.phase !== 'confirm') return
+  await update($, merging, (now): MergeState => ({ ...now, phase: 'running', text: `Merging (${METHOD_LABEL[method]})…` }))
+  try {
+    await mergePr($, item, method, state)
+  } catch (error) {
+    await update($, merging, (now): MergeState => ({ ...now, phase: 'failed', text: `Not merged: ${error instanceof Error ? error.message : String(error)}` }))
+
+    return
+  }
+  await update($, merging, () => NO_MERGE)
+  await update($, items, list => list.filter(one => itemKey(one) !== itemKey(item)))
+  $.ui.toast(`Merged ${item.repo}#${item.number}`)
+  void reload($)
+}
+
 /** Reads the feeds of the followed repositories; a poll that finds one running skips. */
 async function reloadActivities($: EngineInterface): Promise<void> {
   if ((await read($, activityMeta)).isLoading) return
@@ -201,6 +238,8 @@ export const register: Register = on => {
     await update($, filter, () => VIEWS.focus)
     // A reload of the module mid-refresh would leave the flag set for good.
     await update($, meta, now => ({ ...now, isLoading: false }))
+    // Likewise a merge left checking or running, which would keep its row without a way out.
+    await update($, merging, () => NO_MERGE)
     const saved = (await $.store.get(LIST_KEY)) as SavedList | undefined
     if (saved && (await read($, items)).length === 0) {
       await update($, items, () => saved.items)
@@ -369,6 +408,7 @@ export const register: Register = on => {
     const counts = getStatusCounts(all, chosen)
     const active = getActiveView(chosen)
     const isOpen = await read($, showFilters)
+    const merge = await read($, merging)
     // A filter that is no view stays visible as a hint while the rows are folded.
     const filtersLabel = `${isOpen ? '▾' : '▸'} Filters${!isOpen && !active ? ' · custom' : ''}`
     const setFilter = (change: Partial<typeof chosen>) => void update($, filter, now => ({ ...now, ...change }))
@@ -465,7 +505,11 @@ export const register: Register = on => {
               </Text>
               <Box flexDirection="row" columnGap={2}>
                 {getActions(item).map(action => (
-                  <Button key={`${action}:${itemKey(item)}`} plain onPress={() => void runAction($, action, item)}>
+                  <Button
+                    key={`${action}:${itemKey(item)}`}
+                    plain
+                    onPress={() => void (action === 'merge' ? startMerge($, item) : runAction($, action, item))}
+                  >
                     {ACTION_LABEL[action]}
                   </Button>
                 ))}
@@ -473,6 +517,25 @@ export const register: Register = on => {
                   <Button key={`unfollow:${itemKey(item)}`} plain onPress={() => void unfollowItem($, item)}>Unfollow</Button>
                 )}
               </Box>
+              {merge.key === itemKey(item) && (
+                <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
+                  <Text color={merge.phase === 'failed' ? 'red' : undefined} dimColor={merge.phase !== 'failed'}>{merge.text}</Text>
+                  {merge.phase === 'confirm' && merge.methods.map(method => (
+                    <Button
+                      key={`merge-${method}:${itemKey(item)}`}
+                      variant={method === merge.preferred ? 'primary' : 'secondary'}
+                      onPress={() => void confirmMerge($, item, method)}
+                    >
+                      {METHOD_LABEL[method]}
+                    </Button>
+                  ))}
+                  {merge.phase !== 'running' && (
+                    <Button key={`merge-cancel:${itemKey(item)}`} plain onPress={() => void update($, merging, () => NO_MERGE)}>
+                      {merge.phase === 'failed' ? 'Dismiss' : 'Cancel'}
+                    </Button>
+                  )}
+                </Box>
+              )}
             </Box>
           ))}
         </Box>
