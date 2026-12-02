@@ -52,6 +52,25 @@ and 🌐 opens the same board as a local page,
 `~/.claude/forge-desk/desk.html`, rewritten on every refresh. There too every action opens a new
 Desktop session. The page holds no token.
 
+## Sessions
+
+Above the grid, the desk lists the other Claude sessions on this machine: **Waiting for you**
+(a question open, a permission prompt, or a finished turn), the longest wait on top, then
+**Running**. Each row shows the session's name (the desk's title when a desk action opened it,
+else its first prompt's first line) and how long it has stood so. A click on the name brings the
+session up in Claude Desktop; `▸` shows its folder and the issue or PR it was opened on. The
+issues and PRs follow under their own heading, with the views and filters.
+
+Every session the mod runs in writes its own row to `~/.claude/forge-desk/sessions/<id>.json`
+on each change of state, and removes it when it ends; the pane reads the folder every 10 seconds.
+A running row silent for 30 minutes, or a waiting one older than 3 days, is dropped. Sessions
+without the mod (cloud sessions) are not seen.
+
+The link and the title come from Claude Desktop's own session files
+(`~/Library/Application Support/Claude/claude-code-sessions/`), so a session still running an
+earlier version of the mod opens too. That format is the app's and undocumented: where it cannot
+be read, a row keeps the link and the name its session wrote.
+
 ## Activities
 
 The pane has two pages, **Forge desk** (the grid above) and **Activities**: a feed of what happens
