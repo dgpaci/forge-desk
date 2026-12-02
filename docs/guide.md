@@ -68,6 +68,18 @@ Along the way:
 - **`waiting` / `stalled`** — work in someone else's hands. After 7 quiet days it turns
   `stalled`, and **Nudge** drafts a polite reminder for the assignee.
 
+## Sessions
+
+Above the issues and PRs, the desk lists your other Claude sessions on this machine. **Waiting
+for you** holds those with a question open, a permission prompt or a finished turn, the longest
+wait on top; **Running** holds those at work. A click on a name brings the session up in Claude
+Desktop. A finished turn does not always mean the session still needs you: `✕` takes a waiting
+session off the desk, and it comes back at its next turn.
+
+A session Claude Desktop pauses to free memory stays listed, since it still waits for you; one
+you archive, clear or exit leaves the list. A session keeps the version of the mod it started
+with, so a change to the mod reaches an open session when it restarts.
+
 ## Activities
 
 The ⚡ button at the top right switches to **Activities**: a feed of what happens on the
