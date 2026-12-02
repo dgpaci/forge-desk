@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { buildQuery, parseGithub, QUERY } from '../hooks/github'
+import { buildQueries, parseGithub } from '../hooks/github'
 import type { GithubResponse } from '../hooks/github'
 
 const issue = (number: number, timeline: object[], updatedAt = '2026-10-29T10:00:00Z') => ({
@@ -17,10 +17,11 @@ const pr = {
 }
 const search = (nodes: object[], issueCount = nodes.length) => ({ issueCount, nodes })
 
-test('the query carries one search per clause', async () => {
-  for (const alias of ['assigned', 'created', 'prAssigned', 'prCreated', 'reviews', 'mentioned']) {
-    expect(QUERY.includes(`${alias}: search(`)).toBe(true)
-  }
+test('one query per clause, each with its search alone', async () => {
+  const queries = buildQueries()
+  expect(queries.map(query => query.match(/(\w+): search\(/g))).toEqual(
+    ['assigned', 'created', 'prAssigned', 'prCreated', 'reviews', 'mentioned'].map(alias => [`${alias}: search(`]),
+  )
 })
 
 test('items are merged across clauses and their timeline read', async () => {
@@ -86,12 +87,14 @@ test('a mention is read off the thread, an answered one drops out', async () => 
 
   expect(items.map(item => [item.number, item.mentionUrl])).toEqual([[3, 'c4'], [1, 'c1']])
   expect(items.find(item => item.number === 3)?.roles).toEqual(['author', 'mentioned'])
-  expect(QUERY.match(/comments\(last: 50\)/g)).toHaveLength(2)
+  expect(buildQueries().filter(query => query.includes('comments(last: 50)'))).toHaveLength(1)
 })
 
 test('followed items are read by number; an open one joins the list, a closed one is reported', async () => {
   const following = [{ forge: 'github', repo: 'acme/app', number: 4 }, { forge: 'github', repo: 'acme/lib', number: 5 }] as const
-  const query = buildQuery([...following])
+  const queries = buildQueries([...following])
+  expect(queries).toHaveLength(7)
+  const query = queries.at(-1)!
   expect(query.includes('follow0: repository(owner: "acme", name: "app") { issueOrPullRequest(number: 4)')).toBe(true)
   expect(query.includes('follow1: repository(owner: "acme", name: "lib") { issueOrPullRequest(number: 5)')).toBe(true)
 

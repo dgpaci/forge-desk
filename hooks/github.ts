@@ -29,25 +29,27 @@ const fields = (extra: string): string => `__typename
     reviewRequests(first: 10) { nodes { requestedReviewer { ... on User { login } ... on Team { slug } } } }
     commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }`
 
-const SEARCH_QUERY = Object.entries(SEARCHES)
-  .map(([alias, q]) => `${alias}: search(type: ISSUE, first: 100, query: "${q}") { issueCount nodes { ${fields(alias === 'mentioned' ? THREAD : '')} } }`)
-  .join(' ')
+const searchQuery = (alias: Clause, q: string): string =>
+  `query { viewer { login } ${alias}: search(type: ISSUE, first: 100, query: "${q}") { issueCount nodes { ${fields(alias === 'mentioned' ? THREAD : '')} } } }`
 
 // The alias under which the query reads the followed item at `at`.
 const followAlias = (at: number): string => `follow${at}`
 
-/** One search per clause, then each followed item by number, its state and thread included. */
-export function buildQuery(following: FollowedItem[] = []): string {
+/**
+ * One query per clause, then one for the followed items by number, their state and thread included.
+ * Apart, so each stays well within the time GitHub gives a request: together they ran past it.
+ */
+export function buildQueries(following: FollowedItem[] = []): string[] {
+  const searches = (Object.entries(SEARCHES) as [Clause, string][]).map(([alias, q]) => searchQuery(alias, q))
+  if (following.length === 0) return searches
   const followed = following.map((one, at) => {
     const [owner, name] = one.repo.split('/')
     return `${followAlias(at)}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) ` +
       `{ issueOrPullRequest(number: ${one.number}) { ${fields(`state ${THREAD}`)} } }`
   })
 
-  return `query { viewer { login } ${[SEARCH_QUERY, ...followed].join(' ')} }`
+  return [...searches, `query { viewer { login } ${followed.join(' ')} }`]
 }
-
-export const QUERY = buildQuery()
 
 type Login = { login: string } | null
 type TimelineNode = {
@@ -172,17 +174,37 @@ export function parseGithub(response: GithubResponse, following: FollowedItem[] 
   return { me: data.viewer.login, items, errors, closed }
 }
 
-/** Queries GitHub through `gh`, which holds the user's auth; `following` holds the GitHub items followed. */
-export async function fetchGithub($: EngineInterface, following: FollowedItem[] = []): Promise<SourceResult> {
+/** Runs one query through `gh`: its answer, or the error that stands for it (an HTML page is no answer). */
+async function runQuery($: EngineInterface, query: string): Promise<GithubResponse | string> {
   try {
-    const { exitCode, stdout, stderr } = await $.process.run(
-      ['gh', 'api', 'graphql', '-f', `query=${buildQuery(following)}`],
-      { timeoutMs: 60000 },
-    )
-    if (exitCode !== 0 && !stdout) return { me: '', items: [], errors: [stderr.trim().split('\n')[0] ?? 'gh failed'], closed: [] }
+    const { exitCode, stdout, stderr } = await $.process.run(['gh', 'api', 'graphql', '-f', `query=${query}`], { timeoutMs: 60000 })
+    // A GraphQL error still answers JSON, with a non-zero exit: only that is read.
+    if (exitCode !== 0 && !stdout.trimStart().startsWith('{')) return stderr.trim().split('\n')[0] || 'gh failed'
 
-    return parseGithub(JSON.parse(stdout) as GithubResponse, following)
+    return JSON.parse(stdout) as GithubResponse
   } catch (error) {
-    return { me: '', items: [], errors: [String(error)], closed: [] }
+    return String(error)
   }
+}
+
+/**
+ * Queries GitHub through `gh`, which holds the user's auth; `following` holds the GitHub items
+ * followed. A query that fails fails the whole answer, so the previous list stays rather than a
+ * part of it.
+ */
+export async function fetchGithub($: EngineInterface, following: FollowedItem[] = []): Promise<SourceResult> {
+  const answers = await Promise.all(buildQueries(following).map(query => runQuery($, query)))
+  const failures = answers.filter(answer => typeof answer === 'string')
+  if (failures.length > 0) return { me: '', items: [], errors: [...new Set(failures)], closed: [] }
+  const responses = answers.filter(answer => typeof answer !== 'string')
+  const empty = responses.filter(response => !response.data)
+  if (empty.length > 0) {
+    const errors = empty.flatMap(response => (response.errors ?? []).map(error => error.message))
+    return { me: '', items: [], errors: errors.length > 0 ? errors : ['no data'], closed: [] }
+  }
+
+  return parseGithub({
+    data: Object.assign({}, ...responses.map(response => response.data)) as GithubResponse['data'],
+    errors: responses.flatMap(response => response.errors ?? []),
+  }, following)
 }
