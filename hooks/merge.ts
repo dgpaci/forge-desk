@@ -1,8 +1,8 @@
 import type { EngineInterface } from 'claude-code'
 
-import { reviewOf as githubReview } from './github'
+import { reviewOf as githubReview, runGh } from './github'
 import type { GithubNode } from './github'
-import { getJson, HOST, readToken, reviewOf as forgejoReview } from './forgejo'
+import { getJson, HOST, readToken, reviewOf as forgejoReview, sendJson } from './forgejo'
 import type { ForgejoPull, ForgejoReview } from './forgejo'
 import type { Item, MergeMethod, ReviewState } from './model'
 import { getStatus } from './status'
@@ -51,13 +51,6 @@ export type GithubCheck = {
     } | null
   }
   errors?: { message: string }[]
-}
-
-async function runGh($: EngineInterface, argv: string[]): Promise<string> {
-  const { exitCode, stdout, stderr } = await $.process.run(['gh', ...argv], { timeoutMs: 60000 })
-  if (exitCode !== 0) throw new Error(stderr.trim().split('\n')[0] || `gh exited with ${exitCode}`)
-
-  return stdout
 }
 
 /** What the GitHub check query answered about `item`, judged at `now`. */
@@ -149,17 +142,7 @@ export async function mergePr(
   }
   const token = await readToken($)
   if (!token) throw new Error(`no ${HOST} token: run fj auth login`)
-  const res = await $.http.fetch(`https://${HOST}/api/v1/repos/${item.repo}/pulls/${item.number}/merge`, {
-    method: 'POST',
-    headers: { Authorization: `token ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ Do: method, head_commit_id: check.sha, delete_branch_after_merge: check.deleteBranch }),
+  await sendJson($, token, 'POST', `/repos/${item.repo}/pulls/${item.number}/merge`, {
+    Do: method, head_commit_id: check.sha, delete_branch_after_merge: check.deleteBranch,
   })
-  if (res.ok) return
-  let message = ''
-  try {
-    message = (JSON.parse(res.text) as { message?: string }).message ?? ''
-  } catch {
-    message = res.text.trim()
-  }
-  throw new Error(`HTTP ${res.status}${message ? `: ${message}` : ''}`)
 }

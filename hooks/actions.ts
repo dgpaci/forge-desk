@@ -3,9 +3,10 @@ import type { EngineInterface } from 'claude-code'
 import { findCheckout } from './checkouts'
 import type { Item } from './model'
 
-export type Action = 'solve' | 'review' | 'work' | 'discuss' | 'merge' | 'update' | 'nudge'
+export type Action = 'assign' | 'solve' | 'review' | 'work' | 'discuss' | 'merge' | 'update' | 'nudge'
 
 export const ACTION_LABEL: Record<Action, string> = {
+  assign: 'Assign to me',
   solve: 'Solve',
   review: 'Review',
   work: 'Work on it',
@@ -37,7 +38,8 @@ const FORGE_TOOLS = 'Use gh for github.com and the Forgejo API with the fj token
 /**
  * The actions a row offers: a ready PR only Merge, a stalled item only Get an update and Nudge,
  * an unanswered mention Discuss, then the main action when the item is mine beyond the mention;
- * otherwise Solve on issues, Review on others' PRs, Work on it on mine.
+ * otherwise Solve on issues, Review on others' PRs, Work on it on mine. An issue nobody holds
+ * offers Assign to me first.
  */
 export function getActions(item: Item): Action[] {
   if (item.status === 'ready') return ['merge']
@@ -45,14 +47,16 @@ export function getActions(item: Item): Action[] {
   const main: Action = item.kind === 'issue' ? 'solve' : item.roles.includes('author') ? 'work' : 'review'
   if (item.status === 'mentioned') return item.roles.some(role => role !== 'mentioned') ? ['discuss', main] : ['discuss']
 
-  return [main, 'update', 'nudge']
+  const rest: Action[] = [main, 'update', 'nudge']
+
+  return item.status === 'tobeassigned' ? ['assign', ...rest] : rest
 }
 
 // Opens the line describing the click; on a session link's second line, it marks the first as the title.
 const MARKER = '[forge-desk]'
 
 const TITLE_VERB: Record<Action, string> = {
-  solve: 'Work on', work: 'Work on', review: 'Review', discuss: 'Discuss', merge: 'Merge', update: 'Update', nudge: 'Nudge',
+  assign: 'Assign', solve: 'Work on', work: 'Work on', review: 'Review', discuss: 'Discuss', merge: 'Merge', update: 'Update', nudge: 'Nudge',
 }
 
 /** The name of the session `action` opens on `item`, the repo without its owner: `Review PR app#12`. */
@@ -92,6 +96,13 @@ function getTask(action: Action, item: Item): string {
       'if anything changed, stop and tell me. Otherwise merge it with gh pr merge on github.com or fj pr merge ' +
       "on hub.genro.com, in the merge style the repository's CLAUDE.md asks for; if it names none, ask me. " +
       'Merge nothing else.'
+    )
+  }
+  if (action === 'assign') {
+    return (
+      'This click is my go-ahead to assign it to me. First check it is still open and nobody is assigned: ' +
+      'if anything changed, stop and tell me. Otherwise assign it to me with gh issue edit --add-assignee @me ' +
+      'on github.com or fj issue assign on hub.genro.com. Assign nothing else.'
     )
   }
   if (action === 'discuss') {

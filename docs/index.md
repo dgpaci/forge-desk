@@ -5,8 +5,8 @@ requests across **GitHub** and **Forgejo**.
 
 Each row has a status that says whose move it is, `ready` to merge and `review` first, then
 `mentioned`, `inprogress`, `todo`, `waiting`, `stalled` and `tobeassigned`. It also has links that
-open a Claude session in your local checkout to make that move: Solve, Review, Merge, Nudge,
-Discuss.
+open a Claude session in your local checkout to make that move: Solve, Review, Nudge, Discuss —
+while Merge and Assign to me run straight from the pane.
 
 A second page, **Activities**, shows what happens on the repositories you follow.
 

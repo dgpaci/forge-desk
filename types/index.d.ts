@@ -88,6 +88,10 @@ export type MergeState = {
   deleteBranch: boolean
 }
 
+// The assignment under way on one issue of the desk, by item key; '' when none. `running` reads
+// the issue again and assigns it, `failed` says why it did not.
+export type AssignState = { key: string; phase: 'running' | 'failed'; text: string }
+
 // Where a Claude session on this machine stands: mid-turn, or waiting for me on a question,
 // a permission prompt, or a finished turn.
 export type SessionState = 'running' | 'question' | 'permission' | 'done'
@@ -121,6 +125,7 @@ declare module 'claude-code' {
       followDraft: Shaped<Followed>
       followedItems: Shaped<FollowedItem[]>
       merging: Shaped<MergeState>
+      assigning: Shaped<AssignState>
       expanded: Shaped<string>
       sessions: Shaped<SessionRow[]>
     }

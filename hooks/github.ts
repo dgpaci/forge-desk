@@ -174,6 +174,14 @@ export function parseGithub(response: GithubResponse, following: FollowedItem[] 
   return { me: data.viewer.login, items, errors, closed }
 }
 
+/** Runs gh with `argv`; throws with the first line of its error when it fails. */
+export async function runGh($: EngineInterface, argv: string[]): Promise<string> {
+  const { exitCode, stdout, stderr } = await $.process.run(['gh', ...argv], { timeoutMs: 60000 })
+  if (exitCode !== 0) throw new Error(stderr.trim().split('\n')[0] || `gh exited with ${exitCode}`)
+
+  return stdout
+}
+
 /** Runs one query through `gh`: its answer, or the error that stands for it (an HTML page is no answer). */
 async function runQuery($: EngineInterface, query: string): Promise<GithubResponse | string> {
   try {
