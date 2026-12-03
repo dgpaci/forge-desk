@@ -23,9 +23,11 @@ repositories `acme/*`, a project manager `pm-anna`, a developer `dev-marco`.
 | `stalled` | someone else's | waiting, but nothing moved for 7 days: **Nudge** |
 | `tobeassigned` | nobody's | an issue you opened that nobody has taken |
 
-Every action but Merge opens a new Claude session in your local checkout of that repository, so
-the project's own rules apply. Nothing is posted or commented without your OK. **Merge** runs in the
-pane: it checks the PR once more, then asks which merge style to use, and that pick is the OK.
+Every action but Merge and Assign to me opens a new Claude session in your local checkout of that
+repository, so the project's own rules apply. Nothing is posted or commented without your OK.
+**Merge** runs in the pane: it checks the PR once more, then asks which merge style to use, and that
+pick is the OK. **Assign to me**, the first action on a `tobeassigned` issue, runs in the pane too:
+it checks the issue is still open and nobody's, then assigns it to you.
 
 ## A worked flow: from assignment to merge
 

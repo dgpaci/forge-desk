@@ -157,6 +157,23 @@ export async function getJson<T>($: EngineInterface, token: string, path: string
   return JSON.parse(res.text) as T
 }
 
+/** Sends `body` to `path` with `method`; throws with the status and the forge's message when refused. */
+export async function sendJson($: EngineInterface, token: string, method: string, path: string, body: unknown): Promise<void> {
+  const res = await $.http.fetch(`${API}${path}`, {
+    method,
+    headers: { Authorization: `token ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (res.ok) return
+  let message = ''
+  try {
+    message = (JSON.parse(res.text) as { message?: string }).message ?? ''
+  } catch {
+    message = res.text.trim()
+  }
+  throw new Error(`HTTP ${res.status}${message ? `: ${message}` : ''}`)
+}
+
 async function inBatches<T>(list: T[], run: (one: T) => Promise<void>): Promise<void> {
   for (let at = 0; at < list.length; at += PARALLEL) await Promise.all(list.slice(at, at + PARALLEL).map(run))
 }

@@ -46,6 +46,10 @@ why not. On the browser board, Merge still opens a session. A `stalled` item off
 Get an update and Nudge. A `mentioned` item offers Discuss, then its main action when it is yours
 beyond the mention.
 
+A `tobeassigned` issue offers **Assign to me** first, which needs no session either: the pane reads
+the issue again and, if it is still open and nobody holds it, assigns it to you; otherwise the row
+says why not. On the browser board, Assign to me opens a session.
+
 At the top right of the pane, 🔄 refreshes the page (⏳ while it runs); beside it, one button switches
 between the desk and Activities, showing the icon of the page it leads to (📋 desk, ⚡ Activities),
 and 🌐 opens the same board as a local page,

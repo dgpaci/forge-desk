@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import { ACTION_LABEL, getActions, getPromptTitle, runAction } from './actions'
+import { assignToMe } from './assign'
 import { checkRepo, fetchActivities, followKey, parseFollow } from './activities'
 import type { ActivityCache } from './activities'
 import { renderBoard } from './board'
@@ -10,8 +11,9 @@ import { applyFilter, getActiveView, getAge, getStatusCounts, STATUS_ORDER, togg
 import type { ViewName } from './filter'
 import { checkMerge, mergePr, METHOD_LABEL } from './merge'
 import { itemKey } from './model'
-import type { Activity, Followed, FollowedItem, Forge, Item, MergeMethod, MergeState, Page, Role, SessionRow, SessionState, Status } from './model'
+import type { Activity, AssignState, Followed, FollowedItem, Forge, Item, MergeMethod, MergeState, Page, Role, SessionRow, SessionState, Status } from './model'
 import { refresh } from './refresh'
+import { getStatus } from './status'
 import { cleanTitle, endSession, openSession, readSessions, removeSession, setSessionState, touchSession } from './sessions'
 import { pruneTimelog, recordTurn, startTimelog } from './timelog'
 
@@ -55,6 +57,8 @@ const followDraft = atom({ plugin: 'forge-desk', key: 'followDraft' } as const, 
 const followedItems = atom({ plugin: 'forge-desk', key: 'followedItems' } as const, [], { shape: 'followed-items-1' })
 const NO_MERGE: MergeState = { key: '', phase: 'checking', text: '', methods: [], preferred: '', sha: '', deleteBranch: false }
 const merging = atom({ plugin: 'forge-desk', key: 'merging' } as const, NO_MERGE, { shape: 'merging-1' })
+const NO_ASSIGN: AssignState = { key: '', phase: 'running', text: '' }
+const assigning = atom({ plugin: 'forge-desk', key: 'assigning' } as const, NO_ASSIGN, { shape: 'assigning-1' })
 // The key of the desk row whose details are open; '' for none.
 const expanded = atom({ plugin: 'forge-desk', key: 'expanded' } as const, '', { shape: 'expanded-1' })
 // The other Claude sessions on this machine, those waiting for me first.
@@ -220,6 +224,36 @@ async function confirmMerge($: EngineInterface, item: Item, method: MergeMethod)
   void reload($)
 }
 
+/**
+ * Assigns `item` to me with no session: the forge is read again first, and an issue someone took
+ * meanwhile stays as it is. The row moves to its new status at once; the refresh confirms it.
+ */
+async function assignItem($: EngineInterface, item: Item): Promise<void> {
+  const key = itemKey(item)
+  const now = await read($, assigning)
+  if (now.key === key && now.phase === 'running') return
+  await update($, assigning, () => ({ key, phase: 'running', text: 'Assigning to you…' }))
+  let me = ''
+  try {
+    me = await assignToMe($, item)
+  } catch (error) {
+    await update($, assigning, (): AssignState => ({ key, phase: 'failed', text: `Not assigned: ${error instanceof Error ? error.message : String(error)}` }))
+
+    return
+  }
+  await update($, assigning, () => NO_ASSIGN)
+  const at = await $.clock.now()
+  await update($, items, list =>
+    list.map(one => {
+      if (itemKey(one) !== key) return one
+      const assigned = { ...one, assignees: [me], roles: one.roles.includes('assignee') ? one.roles : [...one.roles, 'assignee' as const] }
+      return { ...assigned, status: getStatus(assigned, me, at) }
+    }),
+  )
+  $.ui.toast(`Assigned ${item.repo}#${item.number} to ${me}`)
+  void reload($)
+}
+
 /** Reads the feeds of the followed repositories; a poll that finds one running skips. */
 async function reloadActivities($: EngineInterface): Promise<void> {
   if ((await read($, activityMeta)).isLoading) return
@@ -270,6 +304,7 @@ export const register: Register = on => {
     await update($, meta, now => ({ ...now, isLoading: false }))
     // Likewise a merge left checking or running, which would keep its row without a way out.
     await update($, merging, () => NO_MERGE)
+    await update($, assigning, () => NO_ASSIGN)
     const saved = (await $.store.get(LIST_KEY)) as SavedList | undefined
     if (saved && (await read($, items)).length === 0) {
       await update($, items, () => saved.items)
@@ -467,6 +502,7 @@ export const register: Register = on => {
     const active = getActiveView(chosen)
     const isOpen = await read($, showFilters)
     const merge = await read($, merging)
+    const assign = await read($, assigning)
     const open = await read($, expanded)
     // A filter that is no view stays visible as a hint while the rows are folded.
     const filtersLabel = `${isOpen ? '▾' : '▸'} Filters${!isOpen && !active ? ' · custom' : ''}`
@@ -624,7 +660,7 @@ export const register: Register = on => {
               <Box
                 flexDirection="column"
                 paddingLeft={2}
-                display={open === itemKey(item) || merge.key === itemKey(item) ? 'flex' : 'none'}
+                display={open === itemKey(item) || merge.key === itemKey(item) || assign.key === itemKey(item) ? 'flex' : 'none'}
               >
               <Text><Link href={item.url}>{item.title}</Link></Text>
               <Text dimColor wrap="truncate-end">
@@ -635,7 +671,9 @@ export const register: Register = on => {
                   <Button
                     key={`${action}:${itemKey(item)}`}
                     plain
-                    onPress={() => void (action === 'merge' ? startMerge($, item) : runAction($, action, item))}
+                    onPress={() => void (
+                      action === 'merge' ? startMerge($, item) : action === 'assign' ? assignItem($, item) : runAction($, action, item)
+                    )}
                   >
                     {ACTION_LABEL[action]}
                   </Button>
@@ -644,6 +682,14 @@ export const register: Register = on => {
                   <Button key={`unfollow:${itemKey(item)}`} plain onPress={() => void unfollowItem($, item)}>Unfollow</Button>
                 )}
               </Box>
+              {assign.key === itemKey(item) && (
+                <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
+                  <Text color={assign.phase === 'failed' ? 'red' : undefined} dimColor={assign.phase !== 'failed'}>{assign.text}</Text>
+                  {assign.phase === 'failed' && (
+                    <Button key={`assign-dismiss:${itemKey(item)}`} plain onPress={() => void update($, assigning, () => NO_ASSIGN)}>Dismiss</Button>
+                  )}
+                </Box>
+              )}
               {merge.key === itemKey(item) && (
                 <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
                   <Text color={merge.phase === 'failed' ? 'red' : undefined} dimColor={merge.phase !== 'failed'}>{merge.text}</Text>
