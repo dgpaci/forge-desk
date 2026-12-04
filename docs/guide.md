@@ -78,11 +78,14 @@ Along the way:
 
 ## Sessions
 
-Above the issues and PRs, the desk lists your other Claude sessions on this machine. **Waiting
-for you** holds those with a question open, a permission prompt or a finished turn, the longest
-wait on top; **Running** holds those at work. A click on a name brings the session up in Claude
-Desktop. A finished turn does not always mean the session still needs you: `✕` takes a waiting
-session off the desk, and it comes back at its next turn.
+Above the issues and PRs, the desk lists your Claude sessions on this machine. **This chat** is
+the session you are in, on top, with its own `✕`. **Other sessions** follow in the order they
+started, oldest first: a row never moves when its state changes, so every session shows the list
+in the same order. The dot and the label say the state — a question open, a permission prompt or a
+finished turn waits for you; blue is at work. A click on a name brings the session up in Claude
+Desktop, and the list is read again as you get there. A finished turn does not always mean the
+session still needs you: `✕` takes a waiting session, or the one you are in, off the desk, and it
+comes back at its next turn.
 
 Each row names the issue or PR its session works on, as `repo#n` in front of its title: the item
 a desk action opened it on, else the first one the session names with its repository — in your

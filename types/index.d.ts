@@ -120,6 +120,8 @@ export type SessionRow = {
   state: SessionState
   since: number
   seenAt: number
+  // When the session wrote its first row: the place it keeps in the list. Missing on rows of earlier versions.
+  startedAt?: number
   titledFor?: string
 }
 

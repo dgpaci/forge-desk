@@ -80,12 +80,16 @@ test('a row is named by the desk title, else by the first line of the prompt', a
   expect(cleanTitle("<pasted_content id='95c6")).toBe("<pasted_content id='95c6")
 })
 
-test('rows of others only, waiting first by longest wait, then running newest first', async () => {
+test('rows stand in the order their sessions started, whatever their state', async () => {
   const rows = [
-    row('run-old', { since: T0 - 9 * MINUTE }), row('done', { state: 'done', since: T0 - 2 * MINUTE }),
-    row('self', { state: 'question' }), row('run-new', { since: T0 }), row('ask', { state: 'question', since: T0 - 5 * MINUTE }),
+    row('run-old', { startedAt: T0 - 9 * MINUTE, since: T0 }), row('done', { state: 'done', startedAt: T0 - 20 * MINUTE }),
+    row('self', { state: 'question', startedAt: T0 - 5 * MINUTE }), row('run-new', { startedAt: T0 }),
+    // A row of an earlier version has no start: its last change stands for it.
+    row('old', { state: 'question', since: T0 - 7 * MINUTE }),
+    // The same start: the id settles it, the same way in every pane.
+    row('ask', { state: 'question', startedAt: T0 }),
   ]
-  expect(orderSessions(rows, 'self').map(one => one.id)).toEqual(['ask', 'done', 'run-new', 'run-old'])
+  expect(orderSessions(rows).map(one => one.id)).toEqual(['done', 'run-old', 'old', 'self', 'ask', 'run-new'])
 })
 
 test('a silent running row and a long-forgotten waiting one are stale', async () => {
@@ -104,7 +108,7 @@ test('a session publishes running, question, running, done, and leaves when it e
   })
   await $.turn.start({ text: SOLVE_PROMPT, turnId: 't1' })
   expect(own()).toEqual(expect.objectContaining({
-    title: 'Work on issue app#7', project: 'app', item: 'acme/app#7', link: 'claude://claude.ai/epitaxy/local_sid-life', state: 'running', since: T0,
+    title: 'Work on issue app#7', project: 'app', item: 'acme/app#7', link: 'claude://claude.ai/epitaxy/local_sid-life', state: 'running', since: T0, startedAt: T0,
   }))
 
   await clock.advance(MINUTE)
@@ -115,7 +119,8 @@ test('a session publishes running, question, running, done, and leaves when it e
 
   await clock.advance(MINUTE)
   await $.turn.complete({ answer: '', durationMs: 2 * MINUTE, isAborted: false, turnId: 't1', reason: 'answer' })
-  expect(own()).toEqual(expect.objectContaining({ state: 'done', since: T0 + 2 * MINUTE }))
+  // The state moved twice; the start, the row's place in the list, did not.
+  expect(own()).toEqual(expect.objectContaining({ state: 'done', since: T0 + 2 * MINUTE, startedAt: T0 }))
 
   await $.session.end({ reason: 'clear', sessionId: 'sid-life', resume: 'none' } as never)
   expect(own()).toBeNull()
@@ -130,14 +135,14 @@ test('a session paused by Desktop keeps its row, a turn it cut short shown as do
   expect(own()).toEqual(expect.objectContaining({ title: 'refactor the pane', state: 'done', since: T0 + MINUTE }))
 })
 
-test('the pane shows the other sessions grouped, the waiting ones first', async ($, on) => {
+test('the pane shows this chat on top, then the other sessions in the order they started', async ($, on) => {
   const files = {
-    [`${DIR}/a.json`]: JSON.stringify(row('a', { title: 'Review gnrcomm PR 6', state: 'permission', since: T0 - 3 * MINUTE })),
-    [`${DIR}/b.json`]: JSON.stringify(row('b', { title: 'Solve stock import', item: 'acme/app#3', itemFrom: 'command', since: T0 - MINUTE })),
+    [`${DIR}/a.json`]: JSON.stringify(row('a', { title: 'Review gnrcomm PR 6', state: 'permission', since: T0 - 3 * MINUTE, startedAt: T0 - 9 * MINUTE })),
+    [`${DIR}/b.json`]: JSON.stringify(row('b', { title: 'Solve stock import', item: 'acme/app#3', itemFrom: 'command', since: T0 - MINUTE, startedAt: T0 - 30 * MINUTE })),
     // Its title names its item already: no reference in front of it.
     [`${DIR}/n.json`]: JSON.stringify(row('n', { title: 'app#5 · Stock export', item: 'acme/app#5', itemFrom: 'command', since: T0 - MINUTE })),
     [`${DIR}/dead.json`]: JSON.stringify(row('dead', { seenAt: T0 - STALE_RUNNING_MS - 1 })),
-    [`${DIR}/self.json`]: JSON.stringify(row('self', { title: 'me' })),
+    [`${DIR}/self.json`]: JSON.stringify(row('self', { title: 'Stable session list' })),
     // A session still on an earlier version of the mod wrote no link: Desktop's own file gives it, and its title.
     [`${DIR}/old.json`]: JSON.stringify({ ...row('old', { state: 'done', since: T0 - MINUTE, title: '<pasted_content id="1">' }), link: undefined }),
     [`${DESKTOP}/local_9.json`]: JSON.stringify({ sessionId: 'local_9', cliSessionId: 'old', title: 'Desk presence recording' }),
@@ -157,6 +162,8 @@ test('the pane shows the other sessions grouped, the waiting ones first', async 
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('command.register', () => ({ value: { command: 'forge-desk' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('ui.panes', () => ({ value: [{ id: 'forge-desk', isPlaced: true }] }) as never)
+  on('session.attach', (_, e) => ({ clientId: e.clientId }))
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount({
@@ -164,30 +171,47 @@ test('the pane shows the other sessions grouped, the waiting ones first', async 
     props: { title: 'Forge desk', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
   })
 
-  expect((await ui.find({ key: 'sessions-waiting' }))?.text).toContain('Waiting for you · 4')
+  const others = async () => (await ui.find({ key: 'sessions-others' }))?.text ?? ''
+  expect(await others()).toContain('Other sessions · 6 · 4 waiting')
   expect((await ui.find({ key: 'session:current' }))?.text).toContain('Foreman')
   expect(await ui.find({ key: 'session:cleared' })).toBeUndefined()
   expect(`${DIR}/cleared.json` in files).toBe(false)
-  expect((await ui.find({ key: 'sessions-waiting' }))?.text).toContain('Plugin chat refresh')
+  expect(await others()).toContain('Plugin chat refresh')
   expect(await ui.find({ key: 'session:archived' })).toBeUndefined()
   expect(`${DIR}/archived.json` in files).toBe(false)
-  expect((await ui.find({ key: 'sessions-waiting' }))?.text).toContain('Desk presence recording')
-  expect((await ui.find({ key: 'sessions-waiting' }))?.text).toContain('Review gnrcomm PR 6')
-  expect((await ui.find({ key: 'sessions-waiting' }))?.text).toContain('permission')
-  expect((await ui.find({ key: 'sessions-running' }))?.text).toContain('Solve stock import')
+  expect(await others()).toContain('Desk presence recording')
+  expect(await others()).toContain('permission')
+  // One list, by start: the running one started first, the waiting one after it.
+  const text = await others()
+  expect(text.indexOf('Solve stock import')).toBeLessThan(text.indexOf('Review gnrcomm PR 6'))
   expect((await ui.find({ key: 'ref:session:b' }))?.text).toBe('app#3')
   expect(await ui.find({ key: 'ref:session:n' })).toBeUndefined()
   expect(await ui.find({ key: 'ref:session:a' })).toBeUndefined()
-  expect(await ui.find({ key: 'session:self' })).toBeUndefined()
+  // This chat stands apart, on top: no link to itself, an X even while it runs.
+  expect((await ui.find({ key: 'sessions-self' }))?.text).toContain('This chat')
+  expect((await ui.find({ key: 'sessions-self' }))?.text).toContain('Stable session list')
+  expect(await others()).not.toContain('title self')
+  expect(await ui.find({ key: 'open:session:self' })).toBeUndefined()
   expect(`${DIR}/dead.json` in files).toBe(false)
   expect((await ui.find({ key: 'items-heading' }))?.text).toMatch(/^Issues and PRs.*0 of 0 · updated 0m ago$/)
 
-  // A waiting session is taken off the desk with its X; a running one has none.
+  // A waiting session is taken off the desk with its X; another running one has none.
   expect(await ui.find({ key: 'dismiss:session:b' })).toBeUndefined()
   await ui.press({ key: 'dismiss:session:paused' })
   expect(await ui.find({ key: 'session:paused' })).toBeUndefined()
   expect(`${DIR}/paused.json` in files).toBe(false)
-  expect((await ui.find({ key: 'sessions-waiting' }))?.text).toContain('Waiting for you · 3')
+  expect(await others()).toContain('Other sessions · 5 · 3 waiting')
+
+  // This chat leaves the desk with its own X, running as it is.
+  await ui.press({ key: 'dismiss:session:self' })
+  expect(await ui.find({ key: 'sessions-self' })).toBeUndefined()
+  expect(`${DIR}/self.json` in files).toBe(false)
+
+  // Brought up in Desktop, the pane reads the sessions again at once, not at the next timed read.
+  files[`${DIR}/late.json`] = JSON.stringify(row('late', { title: 'Started a moment ago', state: 'question', startedAt: T0 }))
+  await $.session.attach({ surface: 'desktop', clientId: 'desktop:default' } as never)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(await others()).toContain('Started a moment ago')
 
   // A click on its name brings the session up in Desktop.
   await ui.press({ key: 'open:session:a' })

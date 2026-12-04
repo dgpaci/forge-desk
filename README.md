@@ -66,9 +66,10 @@ Desktop session. The page holds no token.
 
 ## Sessions
 
-Above the grid, the desk lists the other Claude sessions on this machine: **Waiting for you**
-(a question open, a permission prompt, or a finished turn), the longest wait on top, then
-**Running**. Each row shows the session's name (Claude Desktop's title, else the desk's title
+Above the grid, the desk lists the Claude sessions on this machine: **This chat**, the one you
+are in, on top; then **Other sessions** in the order they started, so a row keeps its place
+whatever its state (a question open, a permission prompt, a finished turn, at work) and every
+session shows the same order. Each row shows the session's name (Claude Desktop's title, else the desk's title
 when a desk action opened it, else its first prompt's first line) and how long it has stood so.
 In front of the name stands the `repo#n` the session works on, unless the name already holds it.
 It is the first one found, and it stays: the issue or PR a desk action opened it on; else one a
@@ -79,7 +80,7 @@ names or the one of the folder it ran in; else an issue or PR URL in one of its 
 `#42` is never taken, nor the branch a session finds checked out when it starts: the session's
 folder is not always the repository the work is on. A click on the
 name brings the session up in Claude Desktop; `▸` shows its folder and the issue or PR; `✕`, on a
-waiting row, takes the session off the desk until its next turn. The issues and PRs follow under
+waiting row or on this chat's, takes the session off the desk until its next turn. The issues and PRs follow under
 their own heading, with the views and filters.
 
 At the end of a turn, once Claude Desktop has named the session, the same `repo#n` is put in front
