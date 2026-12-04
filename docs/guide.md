@@ -84,6 +84,14 @@ wait on top; **Running** holds those at work. A click on a name brings the sessi
 Desktop. A finished turn does not always mean the session still needs you: `✕` takes a waiting
 session off the desk, and it comes back at its next turn.
 
+Each row names the issue or PR its session works on, as `repo#n` in front of its title: the item
+a desk action opened it on, else the first one the session names with its repository — in your
+prompt (`owner/repo#42`, a URL), in a `gh`/`fj` command or a new `fix/42-…` branch, in an answer.
+The first one found stays. A bare `#42` is not enough, since the session's folder may not be the
+repository the work is on; a session with no such reference shows none. The session's own title in
+Claude Desktop gets the same prefix at the end of a turn; if you renamed the session yourself, the
+app asks you first.
+
 A session Claude Desktop pauses to free memory stays listed, since it still waits for you; one
 you archive, clear or exit leaves the list. A session keeps the version of the mod it started
 with, so a change to the mod reaches an open session when it restarts.

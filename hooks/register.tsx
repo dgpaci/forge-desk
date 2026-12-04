@@ -15,7 +15,7 @@ import { itemKey } from './model'
 import type { Activity, AssignState, BulkState, Followed, FollowedItem, Forge, Item, MergeMethod, MergeState, Page, Role, SessionRow, SessionState, Status } from './model'
 import { refresh } from './refresh'
 import { getStatus } from './status'
-import { cleanTitle, endSession, openSession, readSessions, removeSession, setSessionState, touchSession } from './sessions'
+import { cleanTitle, endSession, getShortRef, noteCommand, noteText, openSession, readSessions, removeSession, setSessionState, titleSession, touchSession } from './sessions'
 import { pruneTimelog, recordTurn, startTimelog } from './timelog'
 
 const PANE = 'forge-desk'
@@ -97,6 +97,8 @@ type SavedActivity = { savedAt: number; cache: ActivityCache }
 let timer: Timer | undefined
 let activityTimer: Timer | undefined
 let sessionTimer: Timer | undefined
+// The folder the main loop's shell stands in, once a command or the engine moved it.
+let shellDir: string | undefined
 // A follow clicked while a refresh runs: that refresh did not read it, another one follows.
 let isReloadAgain = false
 
@@ -391,6 +393,7 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       await startTimelog($, e.text).catch(error => $.ui.log(`forge-desk: time log not started: ${String(error)}`, { to: 'debug' }))
       await publish($, setSessionState($, 'running', e.text))
+      await publish($, noteText($, e.text, 'prompt'))
     }
 
     return next(e)
@@ -400,7 +403,10 @@ export const register: Register = on => {
     const result = await next(e)
     if (e.agentId === undefined) {
       await recordTurn($, e.durationMs).catch(error => $.ui.log(`forge-desk: time log not written: ${String(error)}`, { to: 'debug' }))
+      await publish($, noteText($, e.answer, 'answer'))
       await publish($, setSessionState($, 'done'))
+      // Not awaited: renaming a title the user set waits on their answer, and the turn is over.
+      void titleSession($).catch(error => $.ui.log(`forge-desk: session title not set: ${String(error)}`, { to: 'debug' }))
     }
 
     return result
@@ -411,13 +417,33 @@ export const register: Register = on => {
     if (e.tool === 'AskUserQuestion') await publish($, setSessionState($, 'question'))
     const result = await next(e)
     await publish($, touchSession($))
+    // A forge command or a new branch names the item the session works on, in the repository it ran in.
+    if (e.tool === 'Bash' && e.agentId === undefined) {
+      const from = shellDir ?? (await $.session.cwd())
+      await publish($, noteCommand($, e.command, from).then(after => void (shellDir = after)))
+    }
 
     return result
+  })
+
+  // Where the shell went, as the engine reports it: a later command without a `cd` runs there.
+  on('classic.CwdChanged', async ($, e, next) => {
+    shellDir = e.new_cwd
+
+    return next(e)
   })
 
   // Heard as the permission dialog opens; the call it holds, once answered, ends in tool.call above.
   on('classic.PermissionRequest', async ($, e, next) => {
     await publish($, setSessionState($, 'permission'))
+
+    return next(e)
+  })
+
+  // The same dialog as the app announces it: a managed security plugin may send PermissionRequest
+  // past the user's plugins, so the waiting state is caught here as well.
+  on('classic.Notification', async ($, e, next) => {
+    if (e.notification_type === 'permission_prompt') await publish($, setSessionState($, 'permission'))
 
     return next(e)
   })
@@ -568,7 +594,12 @@ export const register: Register = on => {
     const others = await read($, sessions)
     const card = e.surface === 'desktop' ? { borderStyle: 'round' as const, borderDimColor: true } : {}
     // A session opened on an issue or PR of the desk links it, when the desk holds it.
-    const sessionItem = (row: SessionRow) => all.find(item => `${item.repo}#${item.number}` === row.item)
+    const sessionItem = (row: SessionRow) => all.find(item => `${item.repo}#${item.number}`.toLowerCase() === row.item.toLowerCase())
+    // The `repo#n` a row works on, before its title, unless the title names it already.
+    const sessionRef = (row: SessionRow) => {
+      const ref = row.item ? getShortRef(row.item) : ''
+      return ref && !row.title.toLowerCase().includes(ref.toLowerCase()) ? ref : ''
+    }
     const sessionRow = (row: SessionRow) => {
       const key = `session:${row.id}`
       const item = sessionItem(row)
@@ -577,6 +608,7 @@ export const register: Register = on => {
         <Box key={key} flexDirection="column" {...card}>
           <Box flexDirection="row" columnGap={1}>
             <Text color={SESSION_COLOR[row.state]}>●</Text>
+            {sessionRef(row) !== '' && <Box key={`ref:${key}`} flexShrink={0}><Text color="cyan">{sessionRef(row)}</Text></Box>}
             <Box flexGrow={1} flexShrink={1} minWidth={0}>
               {row.link
                 ? (
