@@ -160,7 +160,9 @@ export async function setSessionState($: EngineInterface, state: SessionState, p
   if (before) {
     // A row written by an earlier version has no link yet.
     const link = before.link || (await getLink($))
-    return writeOwn($, { ...before, link, state, since: before.state === state ? before.since : now, seenAt: now })
+    // A row written by an earlier version has no start: its first state change stands for it.
+    const startedAt = before.startedAt ?? before.since
+    return writeOwn($, { ...before, link, startedAt, state, since: before.state === state ? before.since : now, seenAt: now })
   }
   if (prompt === undefined) return
   const cwd = await $.session.cwd()
@@ -172,7 +174,7 @@ export async function setSessionState($: EngineInterface, state: SessionState, p
     : referenced ? { item: referenced, itemFrom: 'prompt' } : { item: '' }
   await writeOwn($, {
     id: await $.session.id(), title: getRowTitle(prompt), project: root.split('/').pop() || root, cwd,
-    ...item, link: await getLink($), state, since: now, seenAt: now,
+    ...item, link: await getLink($), state, since: now, seenAt: now, startedAt: now,
   })
 }
 
@@ -266,13 +268,14 @@ export function isStale(row: SessionRow, now: number): boolean {
   return row.state === 'running' ? now - row.seenAt > STALE_RUNNING_MS : now - row.seenAt > MAX_WAITING_MS
 }
 
-/** The rows to show, `self` left out: those waiting for me first, the longest wait on top; then the running ones, newest first. */
-export function orderSessions(rows: SessionRow[], self: string): SessionRow[] {
-  const others = rows.filter(row => row.id !== self)
-  const waiting = others.filter(row => row.state !== 'running').sort((a, b) => a.since - b.since)
-  const running = others.filter(row => row.state === 'running').sort((a, b) => b.since - a.since)
+/**
+ * The rows in the order every session's pane shows them: by when each session started, oldest
+ * first. A change of state never moves a row, so the list keeps its shape from one session to the next.
+ */
+export function orderSessions(rows: SessionRow[]): SessionRow[] {
+  const start = (row: SessionRow) => row.startedAt ?? row.since
 
-  return [...waiting, ...running]
+  return [...rows].sort((a, b) => start(a) - start(b) || a.id.localeCompare(b.id))
 }
 
 async function getDesktopDir($: EngineInterface): Promise<string | undefined> {
@@ -351,7 +354,7 @@ async function getOwnDesktopTitle($: EngineInterface, row: SessionRow): Promise<
   return found?.cliSessionId === row.id && typeof found.title === 'string' && found.title.trim() !== '' ? found.title : undefined
 }
 
-/** Reads every session's row, deleting the stale ones; a file caught mid-write is skipped until the next read. */
+/** Reads every session's row, this one's included, deleting the stale ones; a file caught mid-write is skipped until the next read. */
 export async function readSessions($: EngineInterface): Promise<SessionRow[]> {
   const dir = await getDir($)
   if (!(await $.fs.exists(dir))) return []
@@ -368,5 +371,5 @@ export async function readSessions($: EngineInterface): Promise<SessionRow[]> {
     }
   }
 
-  return enrichFromDesktop($, orderSessions(rows, await $.session.id()))
+  return enrichFromDesktop($, orderSessions(rows))
 }

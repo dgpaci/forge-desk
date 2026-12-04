@@ -62,8 +62,8 @@ const NO_ASSIGN: AssignState = { key: '', phase: 'running', text: '' }
 const assigning = atom({ plugin: 'forge-desk', key: 'assigning' } as const, NO_ASSIGN, { shape: 'assigning-1' })
 // The key of the desk row whose details are open; '' for none.
 const expanded = atom({ plugin: 'forge-desk', key: 'expanded' } as const, '', { shape: 'expanded-1' })
-// The other Claude sessions on this machine, those waiting for me first.
-const sessions = atom({ plugin: 'forge-desk', key: 'sessions' } as const, [], { shape: 'sessions-1' })
+// The Claude sessions on this machine, this one's included, in the order they started.
+const sessions = atom({ plugin: 'forge-desk', key: 'sessions' } as const, [], { shape: 'sessions-2' })
 // Whether the rows show a checkbox, and the keys of the rows checked.
 const selecting = atom({ plugin: 'forge-desk', key: 'selecting' } as const, false, { shape: 'selecting-1' })
 const selected = atom({ plugin: 'forge-desk', key: 'selected' } as const, [], { shape: 'selected-1' })
@@ -99,6 +99,8 @@ let activityTimer: Timer | undefined
 let sessionTimer: Timer | undefined
 // The folder the main loop's shell stands in, once a command or the engine moved it.
 let shellDir: string | undefined
+// This session's id, as the last read of the rows found it: the pane shows its row apart.
+let ownId = ''
 // A follow clicked while a refresh runs: that refresh did not read it, another one follows.
 let isReloadAgain = false
 
@@ -153,13 +155,19 @@ async function reload($: EngineInterface): Promise<{ count: number; errors: stri
   }
 }
 
-/** Rereads the other sessions' rows into the pane. */
+/** Rereads the sessions' rows into the pane. */
 async function reloadSessions($: EngineInterface): Promise<void> {
   const rows = await readSessions($)
+  ownId = await $.session.id()
   await update($, sessions, () => rows)
 }
 
-/** Takes a waiting session off the desk; its next turn writes the row again. */
+/** Rereads the sessions' rows without waiting on it; a failure only logs. */
+function readRows($: EngineInterface): void {
+  void reloadSessions($).catch(error => $.ui.log(`forge-desk: sessions not read: ${String(error)}`, { to: 'debug' }))
+}
+
+/** Takes a waiting session, or this one, off the desk; its next turn writes the row again. */
 async function dismissSession($: EngineInterface, id: string): Promise<void> {
   await removeSession($, id)
   await reloadSessions($)
@@ -379,10 +387,9 @@ export const register: Register = on => {
     timer = $.clock.every(REFRESH_MS, () => void reload($))
     activityTimer?.cancel()
     activityTimer = $.clock.every(ACTIVITY_MS, () => void reloadActivities($))
-    const readRows = () => void reloadSessions($).catch(error => $.ui.log(`forge-desk: sessions not read: ${String(error)}`, { to: 'debug' }))
-    readRows()
+    readRows($)
     sessionTimer?.cancel()
-    sessionTimer = $.clock.every(SESSIONS_MS, readRows)
+    sessionTimer = $.clock.every(SESSIONS_MS, () => readRows($))
     void pruneTimelog($).catch(error => $.ui.log(`forge-desk: time log sessions not pruned: ${String(error)}`, { to: 'debug' }))
 
     return next(e)
@@ -454,9 +461,11 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // The desktop app attaches after session.start: seat the pane there if it still waits.
+  // The desktop app attaches after session.start: seat the pane there if it still waits, and show
+  // the sessions as they stand now rather than as the last timed read left them.
   on('session.attach', async ($, e, next) => {
     const result = await next(e)
+    readRows($)
     const pane = (await $.ui.panes()).find(open => open.id === PANE)
     if (!pane?.isPlaced) {
       const opened = await $.ui.open({ id: PANE, title: TITLE })
@@ -591,7 +600,10 @@ export const register: Register = on => {
     // A filter that is no view stays visible as a hint while the rows are folded.
     const filtersLabel = `${isOpen ? '▾' : '▸'} Filters${!isOpen && !active ? ' · custom' : ''}`
     const setFilter = (change: Partial<typeof chosen>) => void update($, filter, now => ({ ...now, ...change }))
-    const others = await read($, sessions)
+    const selfId = ownId
+    const rows = await read($, sessions)
+    const self = rows.find(row => row.id === selfId)
+    const others = rows.filter(row => row.id !== selfId)
     const card = e.surface === 'desktop' ? { borderStyle: 'round' as const, borderDimColor: true } : {}
     // A session opened on an issue or PR of the desk links it, when the desk holds it.
     const sessionItem = (row: SessionRow) => all.find(item => `${item.repo}#${item.number}`.toLowerCase() === row.item.toLowerCase())
@@ -600,8 +612,10 @@ export const register: Register = on => {
       const ref = row.item ? getShortRef(row.item) : ''
       return ref && !row.title.toLowerCase().includes(ref.toLowerCase()) ? ref : ''
     }
+    // This session's own row opens nothing, and always has its X: its process is the one that rewrites it.
     const sessionRow = (row: SessionRow) => {
       const key = `session:${row.id}`
+      const isSelf = row.id === selfId
       const item = sessionItem(row)
 
       return (
@@ -610,7 +624,7 @@ export const register: Register = on => {
             <Text color={SESSION_COLOR[row.state]}>●</Text>
             {sessionRef(row) !== '' && <Box key={`ref:${key}`} flexShrink={0}><Text color="cyan">{sessionRef(row)}</Text></Box>}
             <Box flexGrow={1} flexShrink={1} minWidth={0}>
-              {row.link
+              {row.link && !isSelf
                 ? (
                   <Button key={`open:${key}`} plain onPress={() => void openSession($, row)}>
                     <Text wrap="truncate-end">{cleanTitle(row.title) || row.project}</Text>
@@ -623,7 +637,7 @@ export const register: Register = on => {
             <Button key={`row:${key}`} plain onPress={() => void update($, expanded, now => (now === key ? '' : key))}>
               {open === key ? '▾' : '▸'}
             </Button>
-            {row.state !== 'running' && <Button key={`dismiss:${key}`} plain onPress={() => void dismissSession($, row.id)}>✕</Button>}
+            {(isSelf || row.state !== 'running') && <Button key={`dismiss:${key}`} plain onPress={() => void dismissSession($, row.id)}>✕</Button>}
           </Box>
           <Box flexDirection="column" paddingLeft={2} display={open === key ? 'flex' : 'none'}>
             <Text dimColor wrap="truncate-end">{`${row.project} · ${row.cwd}`}</Text>
@@ -632,19 +646,20 @@ export const register: Register = on => {
         </Box>
       )
     }
-    const sessionGroup = (key: string, label: string, rows: SessionRow[]) =>
-      rows.length > 0 && (
+    const sessionGroup = (key: string, label: string, list: SessionRow[]) =>
+      list.length > 0 && (
         <Box key={key} flexDirection="column">
-          <Text bold>{`${label} · ${rows.length}`}</Text>
-          {rows.map(sessionRow)}
+          <Text bold>{label}</Text>
+          {list.map(sessionRow)}
         </Box>
       )
+    const waitingCount = others.filter(row => row.state !== 'running').length
 
     return (
       <Box flexDirection="column" gap={1}>
         {header(null, { key: 'refresh', isLoading: state.isLoading, onPress: () => void reload($) })}
-        {sessionGroup('sessions-waiting', 'Waiting for you', others.filter(row => row.state !== 'running'))}
-        {sessionGroup('sessions-running', 'Running', others.filter(row => row.state === 'running'))}
+        {sessionGroup('sessions-self', 'This chat', self ? [self] : [])}
+        {sessionGroup('sessions-others', `Other sessions · ${others.length}${waitingCount > 0 ? ` · ${waitingCount} waiting` : ''}`, others)}
         {// Everything below, views and filters included, is about the issues and PRs.
         }
         <Box key="items-heading" flexDirection="row" columnGap={1}>
