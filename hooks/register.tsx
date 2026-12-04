@@ -1,7 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
-import { ACTION_LABEL, getActions, getPromptTitle, runAction } from './actions'
+import { ACTION_LABEL, BULK_ACTIONS, getActions, getBulkTargets, getPromptTitle, runAction, runBulkAction } from './actions'
+import type { BulkAction } from './actions'
 import { assignToMe } from './assign'
 import { checkRepo, fetchActivities, followKey, parseFollow } from './activities'
 import type { ActivityCache } from './activities'
@@ -11,7 +12,7 @@ import { applyFilter, getActiveView, getAge, getStatusCounts, STATUS_ORDER, togg
 import type { ViewName } from './filter'
 import { checkMerge, mergePr, METHOD_LABEL } from './merge'
 import { itemKey } from './model'
-import type { Activity, AssignState, Followed, FollowedItem, Forge, Item, MergeMethod, MergeState, Page, Role, SessionRow, SessionState, Status } from './model'
+import type { Activity, AssignState, BulkState, Followed, FollowedItem, Forge, Item, MergeMethod, MergeState, Page, Role, SessionRow, SessionState, Status } from './model'
 import { refresh } from './refresh'
 import { getStatus } from './status'
 import { cleanTitle, endSession, openSession, readSessions, removeSession, setSessionState, touchSession } from './sessions'
@@ -63,6 +64,11 @@ const assigning = atom({ plugin: 'forge-desk', key: 'assigning' } as const, NO_A
 const expanded = atom({ plugin: 'forge-desk', key: 'expanded' } as const, '', { shape: 'expanded-1' })
 // The other Claude sessions on this machine, those waiting for me first.
 const sessions = atom({ plugin: 'forge-desk', key: 'sessions' } as const, [], { shape: 'sessions-1' })
+// Whether the rows show a checkbox, and the keys of the rows checked.
+const selecting = atom({ plugin: 'forge-desk', key: 'selecting' } as const, false, { shape: 'selecting-1' })
+const selected = atom({ plugin: 'forge-desk', key: 'selected' } as const, [], { shape: 'selected-1' })
+const NO_BULK: BulkState = { isRunning: false, isFailed: false, text: '' }
+const bulk = atom({ plugin: 'forge-desk', key: 'bulk' } as const, NO_BULK, { shape: 'bulk-1' })
 
 // One glyph each, so the switch and the board fit in two small buttons. The switch shows where it leads.
 const PAGE_ICON: Record<Page, string> = { desk: '📋', activities: '⚡' }
@@ -242,16 +248,57 @@ async function assignItem($: EngineInterface, item: Item): Promise<void> {
     return
   }
   await update($, assigning, () => NO_ASSIGN)
+  await markAssigned($, new Set([key]), me)
+  $.ui.toast(`Assigned ${item.repo}#${item.number} to ${me}`)
+  void reload($)
+}
+
+/** Moves the rows of `keys`, just assigned to `me`, to their new status at once; the refresh confirms it. */
+async function markAssigned($: EngineInterface, keys: Set<string>, me: string): Promise<void> {
   const at = await $.clock.now()
   await update($, items, list =>
     list.map(one => {
-      if (itemKey(one) !== key) return one
+      if (!keys.has(itemKey(one))) return one
       const assigned = { ...one, assignees: [me], roles: one.roles.includes('assignee') ? one.roles : [...one.roles, 'assignee' as const] }
       return { ...assigned, status: getStatus(assigned, me, at) }
     }),
   )
-  $.ui.toast(`Assigned ${item.repo}#${item.number} to ${me}`)
+}
+
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+/**
+ * Assigns the selected issues nobody holds to me, one after another, each read again first as on
+ * its row; the Select bar says which were left as they were, and why.
+ */
+async function assignMany($: EngineInterface, list: Item[]): Promise<void> {
+  if ((await read($, bulk)).isRunning) return
+  await update($, bulk, () => ({ isRunning: true, isFailed: false, text: `Assigning ${list.length} issues to you…` }))
+  const done = new Set<string>()
+  const failed: string[] = []
+  let me = ''
+  for (const item of list) {
+    try {
+      me = await assignToMe($, item)
+      done.add(itemKey(item))
+    } catch (error) {
+      failed.push(`${item.repo.split('/').pop()}#${item.number}: ${errorText(error)}`)
+    }
+  }
+  if (done.size > 0) await markAssigned($, done, me)
+  const assigned = done.size > 0 ? `Assigned ${done.size} to ${me}.` : ''
+  const text = [assigned, failed.length > 0 ? `Not assigned: ${failed.join('; ')}` : ''].filter(Boolean).join(' ')
+  await update($, bulk, () => ({ isRunning: false, isFailed: failed.length > 0, text }))
+  if (assigned) $.ui.toast(assigned)
   void reload($)
+}
+
+/** Runs `action` from the Select bar on the selected rows it fits; Solve and Merge empty the selection. */
+async function runBulk($: EngineInterface, action: BulkAction, list: Item[]): Promise<void> {
+  if (action === 'assign') return assignMany($, list)
+  await update($, bulk, () => NO_BULK)
+  await update($, selected, () => [])
+  await runBulkAction($, action, list)
 }
 
 /** Reads the feeds of the followed repositories; a poll that finds one running skips. */
@@ -305,6 +352,7 @@ export const register: Register = on => {
     // Likewise a merge left checking or running, which would keep its row without a way out.
     await update($, merging, () => NO_MERGE)
     await update($, assigning, () => NO_ASSIGN)
+    await update($, bulk, () => NO_BULK)
     const saved = (await $.store.get(LIST_KEY)) as SavedList | undefined
     if (saved && (await read($, items)).length === 0) {
       await update($, items, () => saved.items)
@@ -504,6 +552,16 @@ export const register: Register = on => {
     const merge = await read($, merging)
     const assign = await read($, assigning)
     const open = await read($, expanded)
+    const isSelecting = await read($, selecting)
+    const checked = new Set(await read($, selected))
+    const bulkState = await read($, bulk)
+    // The Select bar works on the rows checked and still shown: a filter hides a row from its actions too.
+    const picked = shown.slice(0, MAX_ROWS).filter(item => checked.has(itemKey(item)))
+    const toggleSelecting = async () => {
+      await update($, selecting, now => !now)
+      await update($, selected, () => [])
+      await update($, bulk, () => NO_BULK)
+    }
     // A filter that is no view stays visible as a hint while the rows are folded.
     const filtersLabel = `${isOpen ? '▾' : '▸'} Filters${!isOpen && !active ? ' · custom' : ''}`
     const setFilter = (change: Partial<typeof chosen>) => void update($, filter, now => ({ ...now, ...change }))
@@ -577,7 +635,10 @@ export const register: Register = on => {
           ))}
         </Box>
         <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
-          <Button key="filters" plain onPress={() => void update($, showFilters, now => !now)}>{filtersLabel}</Button>
+          <Box flexDirection="row" columnGap={2}>
+            <Button key="filters" plain onPress={() => void update($, showFilters, now => !now)}>{filtersLabel}</Button>
+            <Button key="select" plain onPress={() => void toggleSelecting()}>{`${isSelecting ? '☑' : '☐'} Select`}</Button>
+          </Box>
           {// mobile draws no Input: the text filter stays out there
           }
           {'Input' in elements && (
@@ -630,6 +691,26 @@ export const register: Register = on => {
         )}
         </Box>
         )}
+        {isSelecting && (
+          <Box key="select-bar" flexDirection="column">
+            <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
+              <Text dimColor>{picked.length < 2 ? 'Check two or more rows' : `${picked.length} selected`}</Text>
+              {picked.length >= 2 && BULK_ACTIONS.map(action => {
+                const targets = getBulkTargets(action, picked)
+
+                return targets.length > 0 && (
+                  <Button key={`bulk-${action}`} variant="secondary" onPress={() => void runBulk($, action, targets)}>
+                    {`${ACTION_LABEL[action]} · ${targets.length}`}
+                  </Button>
+                )
+              })}
+              {checked.size > 0 && <Button key="bulk-clear" plain onPress={() => void update($, selected, () => [])}>Clear</Button>}
+            </Box>
+            {bulkState.text !== '' && (
+              <Text color={bulkState.isFailed ? 'red' : undefined} dimColor={!bulkState.isFailed}>{bulkState.text}</Text>
+            )}
+          </Box>
+        )}
         {state.errors.map(error => (
           <Text color="red" wrap="truncate-end">{error}</Text>
         ))}
@@ -644,6 +725,11 @@ export const register: Register = on => {
               {...card}
             >
               <Box flexDirection="row" columnGap={1}>
+                {isSelecting && (
+                  <Button key={`pick:${itemKey(item)}`} plain onPress={() => void update($, selected, now => toggle(now, itemKey(item)))}>
+                    {checked.has(itemKey(item)) ? '☑' : '☐'}
+                  </Button>
+                )}
                 <Text color={STATUS_COLOR[item.status]}>●</Text>
                 <Text dimColor size="footnote">{`${item.repo.split('/').pop()}#${item.number}`}</Text>
                 <Box flexGrow={1} flexShrink={1} minWidth={0}>

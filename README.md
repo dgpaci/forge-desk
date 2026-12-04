@@ -50,6 +50,14 @@ A `tobeassigned` issue offers **Assign to me** first, which needs no session eit
 the issue again and, if it is still open and nobody holds it, assigns it to you; otherwise the row
 says why not. On the browser board, Assign to me opens a session.
 
+**Select**, beside Filters, puts a checkbox on every row. With two or more rows checked, a bar above
+the list offers what fits them, each with the number of rows it applies to: **Assign to me** on the
+issues nobody holds, run in the pane one issue at a time; **Solve** on the issues and **Merge** on the
+`ready` PRs, which open one session per repository with all its checked items. A Solve session lists
+the issues, asks first whether to work on one branch with one PR or on a branch and a PR per issue,
+then hands each issue to a subagent. A Merge session checks each PR again right before merging it and
+skips the ones no longer ready. A filter hides a checked row from the bar as well.
+
 At the top right of the pane, 🔄 refreshes the page (⏳ while it runs); beside it, one button switches
 between the desk and Activities, showing the icon of the page it leads to (📋 desk, ⚡ Activities),
 and 🌐 opens the same board as a local page,

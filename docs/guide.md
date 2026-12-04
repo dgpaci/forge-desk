@@ -29,6 +29,12 @@ repository, so the project's own rules apply. Nothing is posted or commented wit
 pick is the OK. **Assign to me**, the first action on a `tobeassigned` issue, runs in the pane too:
 it checks the issue is still open and nobody's, then assigns it to you.
 
+**Select**, beside Filters, puts a checkbox on every row, so several items take one click: with two
+or more checked, a bar above the list offers Assign to me, Solve and Merge on the rows each fits.
+Solve and Merge open one session per repository; a Solve session on several issues asks you first
+whether they go on one branch with one PR or on a branch and a PR each, then gives each issue to a
+subagent.
+
 ## A worked flow: from assignment to merge
 
 **1. The PM assigns an issue.** Anna opens `acme/webshop#42` *Add coupon codes at checkout* and
