@@ -92,6 +92,9 @@ export type MergeState = {
 // the issue again and assigns it, `failed` says why it did not.
 export type AssignState = { key: string; phase: 'running' | 'failed'; text: string }
 
+// The Select bar's last run of Assign to me on several issues: under way, or what came of it.
+export type BulkState = { isRunning: boolean; isFailed: boolean; text: string }
+
 // Where a Claude session on this machine stands: mid-turn, or waiting for me on a question,
 // a permission prompt, or a finished turn.
 export type SessionState = 'running' | 'question' | 'permission' | 'done'
@@ -128,6 +131,9 @@ declare module 'claude-code' {
       assigning: Shaped<AssignState>
       expanded: Shaped<string>
       sessions: Shaped<SessionRow[]>
+      selecting: Shaped<boolean>
+      selected: Shaped<string[]>
+      bulk: Shaped<BulkState>
     }
   }
 }
