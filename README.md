@@ -68,11 +68,27 @@ Desktop session. The page holds no token.
 
 Above the grid, the desk lists the other Claude sessions on this machine: **Waiting for you**
 (a question open, a permission prompt, or a finished turn), the longest wait on top, then
-**Running**. Each row shows the session's name (the desk's title when a desk action opened it,
-else its first prompt's first line) and how long it has stood so. A click on the name brings the
-session up in Claude Desktop; `▸` shows its folder and the issue or PR it was opened on; `✕`, on a
+**Running**. Each row shows the session's name (Claude Desktop's title, else the desk's title
+when a desk action opened it, else its first prompt's first line) and how long it has stood so.
+In front of the name stands the `repo#n` the session works on, unless the name already holds it.
+It is the first one found, and it stays: the issue or PR a desk action opened it on; else one a
+prompt names with its repository (an issue or PR URL, `owner/repo#n`); else the first forge
+command on one issue or PR the session runs (`gh`/`fj` `issue`/`pr` with a number), or the first
+branch it creates named for an issue (`git switch -c fix/42-…`), in the repository the command
+names or the one of the folder it ran in; else an issue or PR URL in one of its answers. A bare
+`#42` is never taken, nor the branch a session finds checked out when it starts: the session's
+folder is not always the repository the work is on. A click on the
+name brings the session up in Claude Desktop; `▸` shows its folder and the issue or PR; `✕`, on a
 waiting row, takes the session off the desk until its next turn. The issues and PRs follow under
 their own heading, with the views and filters.
+
+At the end of a turn, once Claude Desktop has named the session, the same `repo#n` is put in front
+of the session's own title, once per item, through the app's `set_session_title` tool: a title
+the app generated is replaced at once, one you set yourself is changed only if you approve.
+This goes through the app's session tools rather than a `UserPromptSubmit` hook, since a managed
+security plugin may send that hook's event past the user's plugins. For the same reason, a
+permission prompt is caught both by `PermissionRequest` and by the app's `permission_prompt`
+notification.
 
 Every session the mod runs in writes its own row to `~/.claude/forge-desk/sessions/<id>.json`
 on each change of state; the pane reads the folder every 10 seconds. A row is removed when its

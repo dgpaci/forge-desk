@@ -1,7 +1,8 @@
 import type { EngineInterface } from 'claude-code'
 
 import { getPromptItem, getPromptTitle } from './actions'
-import type { SessionRow, SessionState } from './model'
+import { getRemoteKey } from './checkouts'
+import type { ItemSource, SessionRow, SessionState } from './model'
 
 // One file per session, under the home folder: sessions never write the same file, and a pane
 // reads them all. The mod API names no session but its own, so this is how they meet.
@@ -18,6 +19,26 @@ const SESSION_LINK = 'claude://claude.ai/epitaxy/'
 // Its format is the app's own and undocumented: it only adds the link and the title to a row,
 // and a row it cannot enrich stays as the session wrote it.
 const DESKTOP_DIR = 'Library/Application Support/Claude/claude-code-sessions'
+
+// A branch named for its issue: feature/42-…, fix/42-….
+const BRANCH_REF = /^[\w.-]+\/(\d+)(?:[-_]|$)/
+// A reference that names its repository: an issue or PR URL, or `owner/repo#n`. A bare `#n` is
+// never taken: the session's folder is not always the repository the work is on.
+const URL_REF = /https?:\/\/[\w.-]+\/([\w.-]+\/[\w.-]+)\/(?:issues|pulls?)\/(\d+)/
+const FULL_REF = /(?:^|[\s(\[])([\w.-]+\/[\w.-]+)#(\d+)\b/
+// A forge command on one issue or PR (`gh pr view 42`, `fj issue assign 42 me`), its arguments.
+const FORGE_COMMAND = /\b(?:gh|fj)\s+(?:issue|pr)\s+(?!create\b|search\b|list\b|status\b)[\w-]+([^|;&\n]*)/
+const REPO_FLAG = /(?:--repo|-R|-r)[=\s]+([\w.-]+\/[\w.-]+)/
+const NUMBER_ARG = /(?:^|\s)#?(\d+)(?=\s|$)/
+// A branch a command creates: `git switch -c`, `git checkout -b`, `git worktree add … -b`.
+const BRANCH_COMMAND = /\bgit\b(?:\s+-C\s+(\S+))?\s+(?:switch\s+(?:-c|-C|--create)|checkout\s+-b|worktree\s+add\b[^|;&\n]*?\s-b)\s+(\S+)/
+// The folder a command moves to first: `cd <dir> && …`.
+const CD_PREFIX = /^\s*cd\s+("[^"]+"|'[^']+'|[^\s;&]+)\s*(?:&&|;)/
+const SOURCES = new Set<string>(['desk', 'prompt', 'command', 'answer'])
+// Claude Desktop's session tools, in the spelling of their names (`mcp__ccd_session_mgmt__…`).
+const SESSION_SERVER = 'ccd_session_mgmt'
+// The `repo#n · ` an earlier item put in front of a title.
+const TITLE_PREFIX = /^[\w.-]+#\d+ · /
 
 // What Desktop's session file says of a session: its `local_` id, its title, whether it was archived.
 type DesktopSession = { sessionId?: unknown; cliSessionId?: unknown; title?: unknown; isArchived?: unknown }
@@ -52,6 +73,56 @@ export function getRowTitle(prompt: string): string {
   return title.length > TITLE_MAX ? `${title.slice(0, TITLE_MAX - 1)}…` : title
 }
 
+/** The `owner/repo#n` the first reference in `text` that names its repository points at. */
+export function getTextRef(text: string): string | undefined {
+  const found = URL_REF.exec(text) ?? FULL_REF.exec(text)
+
+  return found ? `${found[1]!.toLowerCase()}#${found[2]}` : undefined
+}
+
+// The issue or PR a shell command works on: `repo` when the command names it, else the
+// repository of `dir`, the folder it moves to first, when it moves.
+export type CommandRef = { number: string; repo?: string; dir?: string }
+
+/** The issue or PR `command` works on: a forge command on one, or a branch it creates named for one. */
+export function getCommandRef(command: string): CommandRef | undefined {
+  const dir = CD_PREFIX.exec(command)?.[1]?.replace(/^["']|["']$/g, '')
+  const forge = FORGE_COMMAND.exec(command)
+  if (forge) {
+    const args = forge[1]!
+    const url = URL_REF.exec(args)
+    if (url) return { number: url[2]!, repo: url[1]!.toLowerCase() }
+    const number = NUMBER_ARG.exec(args.replace(REPO_FLAG, ''))?.[1]
+    const repo = REPO_FLAG.exec(args)?.[1]?.toLowerCase()
+    if (number) return repo ? { number, repo } : { number, dir }
+  }
+  const branch = BRANCH_COMMAND.exec(command)
+  const number = branch ? BRANCH_REF.exec(branch[2]!)?.[1] : undefined
+  const where = branch?.[1] ?? dir
+
+  return number ? (where ? { number, dir: where } : { number }) : undefined
+}
+
+/** `repo#n` of an `owner/repo#n`: the reference a title shows. */
+export function getShortRef(item: string): string {
+  return item.slice(item.indexOf('/') + 1)
+}
+
+/** `dir` as an absolute path: `~` is the home folder, a relative one lies under `base`. */
+export function resolveDir(dir: string, base: string, home: string): string {
+  if (dir === '~' || dir.startsWith('~/')) return `${home}${dir.slice(1)}`
+
+  return dir.startsWith('/') ? dir : `${base}/${dir}`
+}
+
+/** The `owner/repo` of the repository `dir` is in, lower-cased; undefined without a remote. */
+async function getFolderRepo($: EngineInterface, dir: string): Promise<string | undefined> {
+  const { exitCode, stdout } = await $.process.run(['git', '-C', dir, 'remote', 'get-url', 'origin'])
+  const key = exitCode === 0 ? getRemoteKey(stdout.trim()) : undefined
+
+  return key?.slice(key.indexOf('/') + 1)
+}
+
 /** The link that brings this session up in Claude Desktop; '' outside it. */
 async function getLink($: EngineInterface): Promise<string> {
   // Claude Desktop hands each session process its own id, the one its session links carry.
@@ -68,6 +139,8 @@ async function readOwn($: EngineInterface): Promise<SessionRow | undefined> {
   } catch {
     own = undefined
   }
+  // An item found in a way no longer trusted (the branch checked out at the start) is dropped.
+  if (own?.itemFrom && !SOURCES.has(own.itemFrom)) own = { ...own, item: '', itemFrom: undefined }
 
   return own
 }
@@ -92,11 +165,68 @@ export async function setSessionState($: EngineInterface, state: SessionState, p
   if (prompt === undefined) return
   const cwd = await $.session.cwd()
   const root = (await $.session.repo())?.root ?? cwd
-  const item = getPromptItem(prompt)
+  const desk = getPromptItem(prompt)
+  const referenced = desk ? undefined : getTextRef(prompt)
+  const item: { item: string; itemFrom?: ItemSource } = desk
+    ? { item: `${desk.repo}#${desk.number}`, itemFrom: 'desk' }
+    : referenced ? { item: referenced, itemFrom: 'prompt' } : { item: '' }
   await writeOwn($, {
     id: await $.session.id(), title: getRowTitle(prompt), project: root.split('/').pop() || root, cwd,
-    item: item ? `${item.repo}#${item.number}` : '', link: await getLink($), state, since: now, seenAt: now,
+    ...item, link: await getLink($), state, since: now, seenAt: now,
   })
+}
+
+/** Gives the session's row `item`, unless it has one already: the first item found stays. */
+async function noteItem($: EngineInterface, item: string, itemFrom: ItemSource): Promise<void> {
+  const row = await readOwn($)
+  if (row && !row.item) await writeOwn($, { ...row, item, itemFrom })
+}
+
+/** Takes the item a prompt or an answer names with its repository, while the row has none. */
+export async function noteText($: EngineInterface, text: string, itemFrom: 'prompt' | 'answer'): Promise<void> {
+  if ((await readOwn($))?.item) return
+  const item = getTextRef(text)
+  if (item) await noteItem($, item, itemFrom)
+}
+
+/**
+ * Takes the item a shell command works on, while the row has none. A command that names no
+ * repository is in the one of the folder it ran in: the one it moves to first, else `shellDir`,
+ * where the shell last stood. Returns the folder the shell stands in after it.
+ */
+export async function noteCommand($: EngineInterface, command: string, shellDir: string): Promise<string> {
+  const home = (await $.env.get('HOME')) ?? ''
+  const moved = CD_PREFIX.exec(command)?.[1]?.replace(/^["']|["']$/g, '')
+  const after = moved ? resolveDir(moved, shellDir, home) : shellDir
+  if ((await readOwn($))?.item) return after
+  const found = getCommandRef(command)
+  if (!found) return after
+  const repo = found.repo ?? (await getFolderRepo($, found.dir ? resolveDir(found.dir, shellDir, home) : shellDir))
+  if (repo) await noteItem($, `${repo}#${found.number}`, 'command')
+
+  return after
+}
+
+/**
+ * Puts the reference of the item the session works on in front of its Claude Desktop title, once
+ * per item: through the app's own `set_session_title`, which asks first when the title is one the
+ * user set. Waits for Desktop to have named the session; a title that already names the item is
+ * left as it is. Outside Claude Desktop the server is missing and the call rejects.
+ */
+export async function titleSession($: EngineInterface): Promise<void> {
+  const row = await readOwn($)
+  if (!row?.item || row.titledFor === row.item) return
+  const current = await getOwnDesktopTitle($, row)
+  if (!current) return
+  // Read again: the next turn may have moved the row on while Desktop's file was read.
+  const latest = await readOwn($)
+  if (latest?.item !== row.item) return
+  await writeOwn($, { ...latest, titledFor: row.item })
+  const ref = getShortRef(row.item)
+  if (current.toLowerCase().includes(ref.toLowerCase())) return
+  const title = `${ref} · ${current.replace(TITLE_PREFIX, '')}`
+  const result = await $.mcp.call(SESSION_SERVER, 'set_session_title', { session_id: 'self', title })
+  if (result.isError) $.ui.log(`forge-desk: session title not set to ${ref}`, { to: 'debug' })
 }
 
 /**
@@ -210,6 +340,15 @@ export async function enrichFromDesktop($: EngineInterface, rows: SessionRow[]):
   }))
 
   return enriched.filter(row => row !== undefined)
+}
+
+/** The title Claude Desktop holds for the session of `row`, when it has named it. */
+async function getOwnDesktopTitle($: EngineInterface, row: SessionRow): Promise<string | undefined> {
+  const dir = await getDesktopDir($)
+  const path = dir ? getLinkedFile(dir, row) : ''
+  const found = path ? await readDesktop($, path) : undefined
+
+  return found?.cliSessionId === row.id && typeof found.title === 'string' && found.title.trim() !== '' ? found.title : undefined
 }
 
 /** Reads every session's row, deleting the stale ones; a file caught mid-write is skipped until the next read. */

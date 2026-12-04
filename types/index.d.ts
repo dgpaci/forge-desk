@@ -99,19 +99,28 @@ export type BulkState = { isRunning: boolean; isFailed: boolean; text: string }
 // a permission prompt, or a finished turn.
 export type SessionState = 'running' | 'question' | 'permission' | 'done'
 
+// Where a session's `item` comes from: the desk action that opened it, a reference naming its
+// repository in a prompt, a forge command or a new branch the session ran, or a reference naming
+// its repository in an answer.
+export type ItemSource = 'desk' | 'prompt' | 'command' | 'answer'
+
 // One Claude session, as it published itself under ~/.claude/forge-desk/sessions. `item` is the
-// `owner/repo#n` a desk action opened it on, '' otherwise. `link` opens it in Claude Desktop, ''
+// `owner/repo#n` it works on, the first one found, '' when none is; `itemFrom` says how it was found
+// (absent on rows of earlier versions, whose item came from the desk). `link` opens it in Claude Desktop, ''
 // outside it. `since` is when `state` began, `seenAt` when the session last wrote the row.
+// `titledFor` is the item whose reference the session's title was given, once.
 export type SessionRow = {
   id: string
   title: string
   project: string
   cwd: string
   item: string
+  itemFrom?: ItemSource
   link: string
   state: SessionState
   since: number
   seenAt: number
+  titledFor?: string
 }
 
 declare module 'claude-code' {
