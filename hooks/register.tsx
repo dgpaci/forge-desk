@@ -10,6 +10,7 @@ import { renderBoard } from './board'
 import { getCheckoutMap } from './checkouts'
 import { applyFilter, getActiveView, getAge, getStatusCounts, STATUS_ORDER, toggle, VIEWS } from './filter'
 import type { ViewName } from './filter'
+import { getFolders, getFollowedCheckouts, noteFolders, openNewSession, readRecent } from './launcher'
 import { checkMerge, mergePr, METHOD_LABEL } from './merge'
 import { itemKey } from './model'
 import type { Activity, AssignState, BulkState, Followed, FollowedItem, Forge, Item, MergeMethod, MergeState, Page, Role, SessionRow, SessionState, Status } from './model'
@@ -69,6 +70,8 @@ const selecting = atom({ plugin: 'forge-desk', key: 'selecting' } as const, fals
 const selected = atom({ plugin: 'forge-desk', key: 'selected' } as const, [], { shape: 'selected-1' })
 const NO_BULK: BulkState = { isRunning: false, isFailed: false, text: '' }
 const bulk = atom({ plugin: 'forge-desk', key: 'bulk' } as const, NO_BULK, { shape: 'bulk-1' })
+const launching = atom({ plugin: 'forge-desk', key: 'launching' } as const, false, { shape: 'launching-1' })
+const showFeed = atom({ plugin: 'forge-desk', key: 'showFeed' } as const, false, { shape: 'show-feed-1' })
 
 // One glyph each, so the switch and the board fit in two small buttons. The switch shows where it leads.
 const PAGE_ICON: Record<Page, string> = { desk: '📋', activities: '⚡' }
@@ -76,6 +79,7 @@ const OTHER_PAGE: Record<Page, Page> = { desk: 'activities', activities: 'desk' 
 const BROWSER_ICON = '🌐'
 const REFRESH_ICON = '🔄'
 const REFRESHING_ICON = '⏳'
+const NEW_SESSION_ICON = '+'
 const ROLE_LABEL: Record<Role, string> = {
   assignee: 'assigned to me', author: 'created by me', reviewer: 'review requested', mentioned: 'mentions me', following: 'followed',
 }
@@ -160,6 +164,7 @@ async function reloadSessions($: EngineInterface): Promise<void> {
   const rows = await readSessions($)
   ownId = await $.session.id()
   await update($, sessions, () => rows)
+  await noteFolders($, rows.map(row => row.cwd))
 }
 
 /** Rereads the sessions' rows without waiting on it; a failure only logs. */
@@ -176,6 +181,12 @@ async function dismissSession($: EngineInterface, id: string): Promise<void> {
 /** Publishes this session's state; a failure costs the row, never the turn. */
 function publish($: EngineInterface, write: Promise<void>): Promise<void> {
   return write.catch(error => $.ui.log(`forge-desk: session row not written: ${String(error)}`, { to: 'debug' }))
+}
+
+/** Opens a new Desktop session in `folder`, or on Desktop's own pick with none, and folds the + list. */
+async function startSession($: EngineInterface, folder?: string): Promise<void> {
+  await update($, launching, () => false)
+  await openNewSession($, folder)
 }
 
 async function saveFollowedItems($: EngineInterface, list: FollowedItem[]): Promise<void> {
@@ -387,6 +398,7 @@ export const register: Register = on => {
     timer = $.clock.every(REFRESH_MS, () => void reload($))
     activityTimer?.cancel()
     activityTimer = $.clock.every(ACTIVITY_MS, () => void reloadActivities($))
+    void $.session.cwd().then(cwd => noteFolders($, [cwd])).catch(error => $.ui.log(`forge-desk: folder not noted: ${String(error)}`, { to: 'debug' }))
     readRows($)
     sessionTimer?.cancel()
     sessionTimer = $.clock.every(SESSIONS_MS, () => readRows($))
@@ -495,11 +507,23 @@ export const register: Register = on => {
     const { Box, Text, Button, Link } = elements
     const current = await read($, page)
     const now = await $.clock.now()
-    // The page's own controls on the left; its refresh, the page switch and the board on the right, as icons.
-    // The icons sit `xs` apart: a whole cell, as before, is too wide on desktop, and none leaves them touching.
-    const header = (left: JSX.Element | null, refresh: { key: string; isLoading: boolean; onPress: () => void }) => (
-      <Box key="header" flexDirection="row" justifyContent="space-between" columnGap={1}>
-        {left ?? <Box />}
+    const card = e.surface === 'desktop' ? { borderStyle: 'round' as const, borderDimColor: true } : {}
+    const isLaunching = await read($, launching)
+    // The folders a new session can start in, read only while the + list is open.
+    const folders = isLaunching
+      ? getFolders(await read($, followed), await getCheckoutMap($), await readRecent($))
+      : []
+    const home = await $.env.get('HOME')
+    const shortPath = (path: string) => (home && path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path)
+    // The + on the left opens the list of folders under the header; its refresh, the page switch and the
+    // board on the right, as icons. The icons sit `xs` apart: a whole cell, as before, is too wide on
+    // desktop, and none leaves them touching.
+    const header = (refresh: { key: string; isLoading: boolean; onPress: () => void }) => (
+      <Box key="header" flexDirection="column" gap={1}>
+      <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
+        <Button key="new-session" variant={isLaunching ? 'primary' : 'secondary'} onPress={() => void update($, launching, now => !now)}>
+          {NEW_SESSION_ICON}
+        </Button>
         <Box flexDirection="row" columnGap="xs">
           <Button key={refresh.key} variant="secondary" onPress={refresh.onPress}>
             {refresh.isLoading ? REFRESHING_ICON : REFRESH_ICON}
@@ -510,6 +534,21 @@ export const register: Register = on => {
           <Button key="browser" variant="secondary" onPress={() => void openBoard($)}>{BROWSER_ICON}</Button>
         </Box>
       </Box>
+      {isLaunching && (
+        <Box key="launcher" flexDirection="column" {...card}>
+          <Text dimColor>New session in</Text>
+          {folders.map(folder => (
+            <Box key={`folder:${folder.path}`} flexDirection="row" columnGap={1}>
+              <Box flexShrink={0}>
+                <Button key={`new-in:${folder.path}`} plain onPress={() => void startSession($, folder.path)}>{folder.label}</Button>
+              </Box>
+              <Text dimColor wrap="truncate-start">{shortPath(folder.path)}</Text>
+            </Box>
+          ))}
+          <Button key="new-other" plain onPress={() => void startSession($)}>Other folder…</Button>
+        </Box>
+      )}
+      </Box>
     )
 
     if (current === 'activities') {
@@ -518,10 +557,12 @@ export const register: Register = on => {
       const feedState = await read($, activityMeta)
       const draft = await read($, followDraft)
       const isFollowed = new Set((await read($, followedItems)).map(itemKey))
+      const repoCheckouts = getFollowedCheckouts(list, await getCheckoutMap($))
+      const isFeedOpen = await read($, showFeed)
 
       return (
         <Box flexDirection="column" gap={1}>
-          {header(null, { key: 'activity-refresh', isLoading: feedState.isLoading, onPress: () => void reloadActivities($) })}
+          {header({ key: 'activity-refresh', isLoading: feedState.isLoading, onPress: () => void reloadActivities($) })}
           {// mobile draws no Input nor Select: the followed list is edited on desktop
           }
           {'Input' in elements && 'Select' in elements && (
@@ -542,21 +583,32 @@ export const register: Register = on => {
               <Button key="follow" variant="secondary" onPress={() => void follow($)}>Follow</Button>
             </Box>
           )}
-          <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
+          <Box flexDirection="column">
             {list.length === 0 && <Text dimColor>No repository followed yet.</Text>}
-            {list.map(one => (
-              <Button key={`unfollow-${followKey(one)}`} plain onPress={() => void unfollow($, one)}>
-                {`× ${FORGE_LABEL[one.forge]} ${one.repo}`}
-              </Button>
-            ))}
+            {list.map(one => {
+              const key = followKey(one)
+              const checkout = repoCheckouts[key]
+
+              return (
+                <Box key={`followed-${key}`} flexDirection="row" columnGap={1}>
+                  <Text dimColor>{FORGE_LABEL[one.forge]}</Text>
+                  <Box flexGrow={1} flexShrink={1} minWidth={0}><Text wrap="truncate-end">{one.repo}</Text></Box>
+                  {checkout
+                    ? <Button key={`new-in-${key}`} variant="secondary" onPress={() => void startSession($, checkout)}>{NEW_SESSION_ICON}</Button>
+                    : <Text dimColor>no checkout</Text>}
+                  <Button key={`unfollow-${key}`} plain onPress={() => void unfollow($, one)}>×</Button>
+                </Box>
+              )
+            })}
           </Box>
           {feedState.errors.map(error => (
             <Text color="red" wrap="truncate-end">{error}</Text>
           ))}
-          <Text dimColor>
-            {`${feed.length} events` + (feedState.refreshedAt ? ` · updated ${getAge(new Date(feedState.refreshedAt).toISOString(), now)} ago` : '')}
-          </Text>
-          <Box flexDirection="column" gap={1}>
+          <Button key="feed" plain onPress={() => void update($, showFeed, now => !now)}>
+            {`${isFeedOpen ? '▾' : '▸'} ${feed.length} events` +
+              (feedState.refreshedAt ? ` · updated ${getAge(new Date(feedState.refreshedAt).toISOString(), now)} ago` : '')}
+          </Button>
+          <Box flexDirection="column" gap={1} display={isFeedOpen ? 'flex' : 'none'}>
             {feed.slice(0, MAX_EVENTS).map((event: Activity) => (
               <Box key={event.id} flexDirection="column">
                 <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
@@ -604,7 +656,6 @@ export const register: Register = on => {
     const rows = await read($, sessions)
     const self = rows.find(row => row.id === selfId)
     const others = rows.filter(row => row.id !== selfId)
-    const card = e.surface === 'desktop' ? { borderStyle: 'round' as const, borderDimColor: true } : {}
     // A session opened on an issue or PR of the desk links it, when the desk holds it.
     const sessionItem = (row: SessionRow) => all.find(item => `${item.repo}#${item.number}`.toLowerCase() === row.item.toLowerCase())
     // The `repo#n` a row works on, before its title, unless the title names it already.
@@ -657,7 +708,7 @@ export const register: Register = on => {
 
     return (
       <Box flexDirection="column" gap={1}>
-        {header(null, { key: 'refresh', isLoading: state.isLoading, onPress: () => void reload($) })}
+        {header({ key: 'refresh', isLoading: state.isLoading, onPress: () => void reload($) })}
         {sessionGroup('sessions-self', 'This chat', self ? [self] : [])}
         {sessionGroup('sessions-others', `Other sessions · ${others.length}${waitingCount > 0 ? ` · ${waitingCount} waiting` : ''}`, others)}
         {// Everything below, views and filters included, is about the issues and PRs.

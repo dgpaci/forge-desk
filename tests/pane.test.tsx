@@ -125,7 +125,8 @@ test('the Activities page follows a repository and shows its feed', async ($, on
   await ui.input({ key: 'follow-repo', text: 'https://hub.genro.com/anaci/anaci' })
   const links = (await ui.findAll({ type: 'Link' })).map(link => link.text)
   expect(links.some(text => text.includes('#522 title login'))).toBe(true)
-  expect((await ui.find({ type: 'Button', text: /anaci\/anaci/ }))?.text).toBe('× FJ anaci/anaci')
+  expect((await ui.find({ type: 'Text', text: 'anaci/anaci' }))?.text).toBe('anaci/anaci')
+  expect((await ui.find({ type: 'Text', text: 'no checkout' }))?.text).toBe('no checkout')
 
   await ui.press({ key: 'unfollow-forgejo:anaci/anaci' })
   expect((await ui.findAll({ type: 'Link' })).length).toBe(0)

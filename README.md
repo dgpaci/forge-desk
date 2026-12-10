@@ -64,6 +64,16 @@ and 🌐 opens the same board as a local page,
 `~/.claude/forge-desk/desk.html`, rewritten on every refresh. There too every action opens a new
 Desktop session. The page holds no token.
 
+## New session
+
+The **+** at the top left, on both pages, opens a new Claude Desktop session without the app's
+sidebar. It lists under the header the folders to start in: first the checkout of each followed
+repository (see Activities), then the folders recent sessions ran in, latest first (up to eight,
+worktrees left out, kept across sessions), then **Other folder…**, which opens Desktop's new
+session screen to pick one there. A pick opens `claude://code/new?folder=<path>`; Desktop asks to
+adopt a folder it does not know yet. The session starts in the main checkout: whether to work on a
+branch or in a worktree is for that session to ask.
+
 ## Sessions
 
 Above the grid, the desk lists the Claude sessions on this machine: **This chat**, the one you
@@ -112,7 +122,9 @@ on the repositories you follow — pushes, branches and tags, issues and PRs ope
 merged, reviews and comments — newest first, each line linked.
 
 Follow a repository from the Activities page: pick the forge and write `owner/repo`, or paste
-its URL (the host decides the forge). The list is kept across sessions; `×` stops following.
+its URL (the host decides the forge). The list is kept across sessions, one row per repository:
+its **+** opens a new session in its local checkout (`no checkout` when none is found under
+`~/sviluppo`), `×` stops following. The feed sits below, folded until its line is clicked.
 The forges' own "watch" is not used: on Forgejo everything is watched by default.
 
 An event about an issue or PR offers **Follow issue** / **Follow PR**: the item joins the desk with
@@ -149,7 +161,7 @@ are not logged. The lines are contiguous intervals: sum them, never merge them b
 
 The repository root is the plugin. Data layer: `hooks/github.ts` (`gh api graphql`, one request per
 search clause plus one for the followed items, all in parallel), `hooks/forgejo.ts` (REST, one search per clause, one cached timeline call
-per issue, and per PR its detail, reviews and head-commit status), `hooks/status.ts` (whose move it is), `hooks/activities.ts` (the followed repositories' feeds), `hooks/timelog.ts` (the time log). Pane: `hooks/register.tsx`, filters and views in
+per issue, and per PR its detail, reviews and head-commit status), `hooks/status.ts` (whose move it is), `hooks/activities.ts` (the followed repositories' feeds), `hooks/timelog.ts` (the time log), `hooks/launcher.ts` (the folders the + offers). Pane: `hooks/register.tsx`, filters and views in
 `hooks/filter.ts` (Focus, the default: assigned to me, review requests, unanswered mentions and
 followed items). A mention is unanswered while no comment of mine follows it; items there
 only for an answered mention drop out.
