@@ -2,6 +2,7 @@ import { ACTION_LABEL, getActions, getSessionLink } from './actions'
 import type { CheckoutMap } from './checkouts'
 import { repoKey } from './checkouts'
 import { getAge, STATUS_ORDER, VIEWS } from './filter'
+import { getFolderLink } from './launcher'
 import { itemKey } from './model'
 import type { Activity, Followed, Item } from './model'
 
@@ -20,6 +21,14 @@ export type BoardInput = {
 
 // One row as the page draws it: ages and links worked out here, so the page only filters.
 type Row = Item & { key: string; age: string; actions: { label: string; href: string }[] }
+
+/** The followed repositories, each with the link that opens a new session in its checkout; '' when it has none. */
+export function getFollowedRows({ followed, checkouts }: BoardInput): (Followed & { href: string })[] {
+  return followed.map(one => {
+    const checkout = checkouts[repoKey(one.forge, one.repo)]
+    return { ...one, href: checkout ? getFolderLink(checkout) : '' }
+  })
+}
 
 /** The rows of the page, each with its Desktop links. */
 export function getRows({ items, checkouts, refreshedAt }: BoardInput): Row[] {
@@ -48,7 +57,7 @@ export function renderBoard(input: BoardInput): string {
     errors: input.errors,
     reloadMs: RELOAD_MS,
     activities: input.activities.map(event => ({ ...event, age: getAge(event.createdAt, input.refreshedAt) })),
-    followed: input.followed,
+    followed: getFollowedRows(input),
     activityErrors: input.activityErrors,
   }
 
@@ -84,9 +93,10 @@ export function renderBoard(input: BoardInput): string {
 <div class="rows" id="rows"></div>
 </section>
 <section id="activities">
-  <p class="dim" id="followed"></p>
+  <div class="followed" id="followed"></div>
   <div id="activity-errors"></div>
-  <table>
+  <button class="plain" id="feed-toggle"></button>
+  <table id="feed">
     <thead><tr><th>When</th><th>Forge</th><th>Repo</th><th>Who</th><th>What</th></tr></thead>
     <tbody id="events"></tbody>
   </table>
@@ -126,6 +136,11 @@ td.status { font-family: ui-monospace, monospace; white-space: nowrap; }
 td.ready { font-weight: 700; }
 a { color: var(--on); text-decoration: none; }
 a:hover { text-decoration: underline; }
+/* The followed repositories, one per line, each with the + that opens a session in its checkout. */
+.followed { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+.repo { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 5px 10px; }
+.repo .name { flex: 1; }
+a.new { border: 1px solid var(--line); background: var(--chip); border-radius: 999px; padding: 0 9px; }
 /* The desk: one line per item, its details opened by a click on it, as in the pane. */
 .rows { display: flex; flex-direction: column; gap: 4px; }
 .row { border: 1px solid var(--line); border-radius: 10px; padding: 5px 10px; }
@@ -180,10 +195,22 @@ const matchesExceptStatus = row => {
 const set = change => { filter = { ...filter, ...change }; history.replaceState(null, '', '#' + encodeURIComponent(JSON.stringify(filter))); draw() }
 const chip = (label, isOn, onclick) => el('button', { className: isOn ? 'on' : '', onclick, textContent: label })
 
+// Whether the feed is shown below the followed repositories: folded by default, as in the pane.
+let isFeedOpen = false
+try { isFeedOpen = localStorage.getItem('forge-desk.showFeed') === '1' } catch {}
+
 function drawActivities() {
-  document.getElementById('followed').textContent = data.followed.length
-    ? 'Following ' + data.followed.map(one => FORGE_LABEL[one.forge] + ' ' + one.repo).join(', ')
-    : 'No repository followed yet: add one from the Activities page of the pane.'
+  document.getElementById('followed').replaceChildren(...(data.followed.length
+    ? data.followed.map(one => el('div', { className: 'repo' },
+      el('span', { className: 'dim', textContent: FORGE_LABEL[one.forge] }),
+      el('span', { className: 'name', textContent: one.repo }),
+      one.href
+        ? el('a', { className: 'new', href: one.href, title: 'New session in its checkout', textContent: '+' })
+        : el('span', { className: 'dim', textContent: 'no checkout' }),
+    ))
+    : [el('p', { className: 'dim', textContent: 'No repository followed yet: add one from the Activities page of the pane.' })]))
+  document.getElementById('feed-toggle').textContent = (isFeedOpen ? '▾ ' : '▸ ') + data.activities.length + ' events'
+  document.getElementById('feed').hidden = !isFeedOpen
   document.getElementById('activity-errors').replaceChildren(...data.activityErrors.map(error => el('div', { textContent: error })))
   document.getElementById('events').replaceChildren(...data.activities.map(event => el('tr', {},
     el('td', { className: 'dim', textContent: event.age }),
@@ -251,6 +278,11 @@ document.getElementById('toggle').onclick = () => {
   isOpen = !isOpen
   try { localStorage.setItem('forge-desk.showFilters', isOpen ? '1' : '0') } catch {}
   draw()
+}
+document.getElementById('feed-toggle').onclick = () => {
+  isFeedOpen = !isFeedOpen
+  try { localStorage.setItem('forge-desk.showFeed', isFeedOpen ? '1' : '0') } catch {}
+  drawActivities()
 }
 document.getElementById('forge').onchange = event => set({ forges: event.target.value === 'all' ? [] : [event.target.value] })
 document.getElementById('text').oninput = event => set({ text: event.target.value })

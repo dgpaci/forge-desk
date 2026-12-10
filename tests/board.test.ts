@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { getRows, renderBoard } from '../hooks/board'
+import { getFollowedRows, getRows, renderBoard } from '../hooks/board'
 import type { Item } from '../hooks/model'
 
 const ITEM: Item = {
@@ -34,4 +34,12 @@ test('a title cannot close the data element of the page', async () => {
 
   expect(html).not.toContain('Breaks on </script>')
   expect(html).toContain('Breaks on \\u003c/script>')
+})
+
+test('a followed repository with a checkout links a new session there', async () => {
+  const followed = [{ forge: 'forgejo' as const, repo: 'acme/app' }, { forge: 'github' as const, repo: 'acme/gone' }]
+  const [app, gone] = getFollowedRows({ ...INPUT, followed })
+
+  expect(new URL(app?.href ?? '').searchParams.get('folder')).toBe('/h/sviluppo/app')
+  expect(gone?.href).toBe('')
 })

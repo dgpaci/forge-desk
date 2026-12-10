@@ -145,6 +145,10 @@ declare module 'claude-code' {
       selecting: Shaped<boolean>
       selected: Shaped<string[]>
       bulk: Shaped<BulkState>
+      // Whether the + under the header shows the folders a new session can start in.
+      launching: Shaped<boolean>
+      // Whether the Activities page shows its feed below the followed repositories.
+      showFeed: Shaped<boolean>
     }
   }
 }

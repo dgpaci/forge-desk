@@ -99,11 +99,19 @@ A session Claude Desktop pauses to free memory stays listed, since it still wait
 you archive, clear or exit leaves the list. A session keeps the version of the mod it started
 with, so a change to the mod reaches an open session when it restarts.
 
+## New session
+
+The **+** at the top left opens a new Claude Desktop session, so the app's sidebar can stay
+closed. It lists the checkouts of the repositories you follow, then the folders your recent
+sessions ran in, then **Other folder…** for Desktop's own pick. A click opens the session there.
+
 ## Activities
 
-The ⚡ button at the top right switches to **Activities**: a feed of what happens on the
-repositories you follow — pushes, branches, tags, issues and PRs opened, reviewed, merged —
-newest first. In the pane, follow a repository by writing `owner/repo` or pasting its URL. An event about an
+The ⚡ button at the top right switches to **Activities**. On top, the repositories you follow, one
+per row, each with a **+** that opens a new session in its local checkout. Below, folded until you
+click it, a feed of what happens on them — pushes, branches, tags, issues and PRs opened,
+reviewed, merged — newest first. In the pane, follow a repository by writing `owner/repo` or
+pasting its URL. An event about an
 issue or PR offers **Follow**: the item joins your desk even if it is not assigned to you, which
 is how a PM keeps an eye on an issue handed to a developer.
 
