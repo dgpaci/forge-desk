@@ -137,7 +137,8 @@ list on its own. Nothing is changed on the forge.
 The feed is polled in the background every 2 minutes, one call per repository
 (`/repos/{repo}/events` through `gh`, `/repos/{repo}/activities/feeds` on Forgejo). GitHub calls
 carry the last ETag, so an unchanged feed answers 304, which does not count against the rate
-limit. The browser board shows the same feed on its own Activities tab.
+limit. The browser board shows the same page on its own Activities tab: the followed
+repositories, each with its **+**, above the feed.
 
 ## Time log
 
