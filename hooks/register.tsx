@@ -3,6 +3,7 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import { ACTION_LABEL, BULK_ACTIONS, getActions, getBulkTargets, getPromptTitle, runAction, runBulkAction } from './actions'
 import type { BulkAction } from './actions'
+import { openApp } from './app'
 import { assignToMe } from './assign'
 import { checkRepo, fetchActivities, followKey, parseFollow } from './activities'
 import type { ActivityCache } from './activities'
@@ -71,12 +72,14 @@ const selected = atom({ plugin: 'forge-desk', key: 'selected' } as const, [], { 
 const NO_BULK: BulkState = { isRunning: false, isFailed: false, text: '' }
 const bulk = atom({ plugin: 'forge-desk', key: 'bulk' } as const, NO_BULK, { shape: 'bulk-1' })
 const launching = atom({ plugin: 'forge-desk', key: 'launching' } as const, false, { shape: 'launching-1' })
+const appNotice = atom({ plugin: 'forge-desk', key: 'appNotice' } as const, '', { shape: 'app-notice-1' })
 const showFeed = atom({ plugin: 'forge-desk', key: 'showFeed' } as const, false, { shape: 'show-feed-1' })
 
 // One glyph each, so the switch and the board fit in two small buttons. The switch shows where it leads.
 const PAGE_ICON: Record<Page, string> = { desk: '📋', activities: '⚡' }
 const OTHER_PAGE: Record<Page, Page> = { desk: 'activities', activities: 'desk' }
 const BROWSER_ICON = '🌐'
+const APP_ICON = '🖥'
 const REFRESH_ICON = '🔄'
 const REFRESHING_ICON = '⏳'
 const NEW_SESSION_ICON = '+'
@@ -126,6 +129,12 @@ async function openBoard($: EngineInterface): Promise<void> {
   await writeBoard($)
   const { exitCode, stderr } = await $.process.run(['open', await getBoardPath($)])
   if (exitCode !== 0) $.ui.log(`forge-desk: the board did not open: ${stderr}`)
+}
+
+/** Opens the desktop app; when it cannot, the header says what to do instead. */
+async function openDesktopApp($: EngineInterface): Promise<void> {
+  const notice = await openApp($)
+  await update($, appNotice, () => notice ?? '')
 }
 
 /** Refreshes the list; while a refresh is already running, reports the list as it stands. */
@@ -509,6 +518,7 @@ export const register: Register = on => {
     const now = await $.clock.now()
     const card = e.surface === 'desktop' ? { borderStyle: 'round' as const, borderDimColor: true } : {}
     const isLaunching = await read($, launching)
+    const appText = await read($, appNotice)
     // The folders a new session can start in, read only while the + list is open.
     const folders = isLaunching
       ? getFolders(await read($, followed), await getCheckoutMap($), await readRecent($))
@@ -532,8 +542,10 @@ export const register: Register = on => {
             {PAGE_ICON[OTHER_PAGE[current]]}
           </Button>
           <Button key="browser" variant="secondary" onPress={() => void openBoard($)}>{BROWSER_ICON}</Button>
+          <Button key="app" variant="secondary" onPress={() => void openDesktopApp($)}>{APP_ICON}</Button>
         </Box>
       </Box>
+      {appText !== '' && <Text key="app-notice" color="red">{appText}</Text>}
       {isLaunching && (
         <Box key="launcher" flexDirection="column" {...card}>
           <Text dimColor>New session in</Text>

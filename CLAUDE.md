@@ -35,3 +35,15 @@ The mod itself talks to two forges:
 - Branches: `feature/<n>-<desc>`, `fix/<n>-<desc>`. Commits reference their issue
   (`Refs #n` / `Closes #n`).
 - Reference mod in the same style: `~/sviluppo/claude/claude-phased-workflow/plugins/wf-bar`.
+
+## Desktop app artifact
+
+`artifact/` builds the desk as a Claude artifact installed as a desktop app (see the README).
+dgpaci's copy is the artifact `72b65b77-dd00-45ba-a760-e9f59ac923de`, capability `desktop`
+declared. After a change to `artifact/` or to the modules it imports: `node artifact/build.mjs`,
+type-check with `artifact/tsconfig.json`, then republish `artifact/dist/index.html` to that slug
+with `publish_files`.
+
+Keep the system title bar (`titleBarStyle: 'default'`): with `hiddenInset`, a `dragHeight` strip
+and `app-region: drag` on the header, no click reached the page in the installed app (found
+2026-12-11). Script errors show in a red banner at the bottom, so a broken click is visible.

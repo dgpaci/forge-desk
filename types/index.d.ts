@@ -149,6 +149,8 @@ declare module 'claude-code' {
       launching: Shaped<boolean>
       // Whether the Activities page shows its feed below the followed repositories.
       showFeed: Shaped<boolean>
+      // Why 🖥 could not open the desktop app, and what to do instead; '' once it opened.
+      appNotice: Shaped<string>
     }
   }
 }

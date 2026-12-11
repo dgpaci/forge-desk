@@ -62,7 +62,7 @@ At the top right of the pane, 🔄 refreshes the page (⏳ while it runs); besid
 between the desk and Activities, showing the icon of the page it leads to (📋 desk, ⚡ Activities),
 and 🌐 opens the same board as a local page,
 `~/.claude/forge-desk/desk.html`, rewritten on every refresh. There too every action opens a new
-Desktop session. The page holds no token.
+Desktop session. The page holds no token. Last, 🖥 opens the [desktop app](#desktop-app).
 
 ## New session
 
@@ -157,6 +157,38 @@ Each turn appends one line to `~/.claude/timelog/<yyyy-mm-dd>.jsonl`, split at m
 issue or PR a session was opened on from the desk (Solve, Review, Work on it, …), when it runs in
 that item's repository; any other session has `null`. Sessions outside a repository with a remote
 are not logged. The lines are contiguous intervals: sum them, never merge them by hand.
+
+## Desktop app
+
+The desk also runs as an app of its own, outside the Code tab: a Claude artifact installed from the
+Claude desktop app (**Install as app**), with its own window, a count in the macOS menu bar and on
+the Dock (items `ready`, `review` and `mentioned`), and a menu there listing them.
+
+It shows the same grid, with the same views, filters and statuses: it runs the mod's own modules
+(`refresh`, `status`, `filter`, `actions`, `assign`, `checkouts`) unchanged. **Assign to me** works
+in place; the other actions open a new Desktop session in the local checkout, **Merge** included.
+The list refreshes every 5 minutes.
+
+On first start the app asks for access to the Mac (`full-access`) and for the menu bar item: it
+needs them to run `gh`, read the token `fj auth` stored and scan `~/sviluppo` for checkouts.
+Forgejo calls go through `curl`, since the page itself may reach no other host; the token reaches
+curl on its standard input, never on a command line.
+
+Not in the app yet: the sessions list, followed items, Activities, Select and merging in place.
+The app reads the forges by itself, so it needs nothing from the mod, but the sessions it would
+show are written by the mod's hooks.
+
+`full-access` is granted only on an artifact of your own organization, so everyone publishes
+their own copy: ask Claude for `/forge-desk:fd-app`. It builds the page (`node artifact/build.mjs`),
+publishes or updates your artifact, declares its `desktop` capability and writes its link to
+`~/.claude/forge-desk/app.json`. Then open the link in the Claude desktop app and choose
+**Install as app**.
+
+**🖥** in the pane header opens the installed app. When it is not installed the header says how
+to install it, with your copy's link, or to run `/forge-desk:fd-app` first.
+
+`artifact/shim.ts` rebuilds the mod's `$` on the artifact's desktop API; `artifact/main.ts` is
+the page. The app keeps the system title bar: a hidden one with a drag strip swallowed every click.
 
 ## Development
 
