@@ -88,11 +88,12 @@ session still needs you: `✕` takes a waiting session, or the one you are in, o
 comes back at its next turn.
 
 A session started from another one — a side session, or a child session opened in another
-folder — stands indented right under the session it came from, in the order they started, at any
-depth; one started from this chat stays with it on top. Claude Desktop records the link, so a
-session started some other way has none. `▾` right after a parent's dot folds its branch: folded, the parent
-shows `+n`, the sessions it hides, and how many of them wait for you, so a question asked in a
-folded branch is not lost. `▸` opens it again.
+folder — stands indented right under the session it came from, marked `↳`, in the order they
+started, at any depth; one started from this chat stays with it on top. Claude Desktop records the
+link, so a session started some other way has none, and one whose parent has left the list stands
+on its own. `▾` right after a parent's dot folds its branch, and the dots of the sessions on one
+level stay in line: folded, the parent shows `+n`, the sessions it hides, and how many of them
+wait for you, so a question asked in a folded branch is not lost. `▸` opens it again.
 
 Each row names the issue or PR its session works on, as `repo#n` in front of its title: the item
 a desk action opened it on, else the first one the session names with its repository — in your
