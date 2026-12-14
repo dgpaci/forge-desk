@@ -79,7 +79,10 @@ branch or in a worktree is for that session to ask.
 Above the grid, the desk lists the Claude sessions on this machine: **This chat**, the one you
 are in, on top; then **Other sessions** in the order they started, so a row keeps its place
 whatever its state (a question open, a permission prompt, a finished turn, at work) and every
-session shows the same order. Each row shows the session's name (Claude Desktop's title, else the desk's title
+session shows the same order. A session started from another one (a side session, a child
+session in another folder) stands indented under it, at any depth; one started from this chat
+stays with it on top. `▾` before a parent folds its branch, which then shows how many sessions it
+hides and how many of them wait for you. Each row shows the session's name (Claude Desktop's title, else the desk's title
 when a desk action opened it, else its first prompt's first line) and how long it has stood so.
 In front of the name stands the `repo#n` the session works on, unless the name already holds it.
 It is the first one found, and it stays: the issue or PR a desk action opened it on; else one a

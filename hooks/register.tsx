@@ -17,7 +17,8 @@ import { itemKey } from './model'
 import type { Activity, AssignState, BulkState, Followed, FollowedItem, Forge, Item, MergeMethod, MergeState, Page, Role, SessionRow, SessionState, Status } from './model'
 import { refresh } from './refresh'
 import { getStatus } from './status'
-import { cleanTitle, endSession, getShortRef, noteCommand, noteText, openSession, readSessions, removeSession, setSessionState, titleSession, touchSession } from './sessions'
+import { cleanTitle, endSession, getDescendants, getShortRef, nestSessions, noteCommand, noteText, openSession, readSessions, removeSession, setSessionState, splitBranch, titleSession, touchSession } from './sessions'
+import type { SessionNode } from './sessions'
 import { pruneTimelog, recordTurn, startTimelog } from './timelog'
 
 const PANE = 'forge-desk'
@@ -66,6 +67,8 @@ const assigning = atom({ plugin: 'forge-desk', key: 'assigning' } as const, NO_A
 const expanded = atom({ plugin: 'forge-desk', key: 'expanded' } as const, '', { shape: 'expanded-1' })
 // The Claude sessions on this machine, this one's included, in the order they started.
 const sessions = atom({ plugin: 'forge-desk', key: 'sessions' } as const, [], { shape: 'sessions-2' })
+// The sessions whose branch of child sessions is folded.
+const folded = atom({ plugin: 'forge-desk', key: 'folded' } as const, [], { shape: 'folded-1' })
 // Whether the rows show a checkbox, and the keys of the rows checked.
 const selecting = atom({ plugin: 'forge-desk', key: 'selecting' } as const, false, { shape: 'selecting-1' })
 const selected = atom({ plugin: 'forge-desk', key: 'selected' } as const, [], { shape: 'selected-1' })
@@ -666,8 +669,10 @@ export const register: Register = on => {
     const setFilter = (change: Partial<typeof chosen>) => void update($, filter, now => ({ ...now, ...change }))
     const selfId = ownId
     const rows = await read($, sessions)
-    const self = rows.find(row => row.id === selfId)
-    const others = rows.filter(row => row.id !== selfId)
+    // The sessions started from another one stand under it; this chat keeps its own branch on top.
+    const { branch: selfBranch, rest } = splitBranch(nestSessions(rows), selfId)
+    const others = rest.flatMap(node => [node.row, ...getDescendants(node)])
+    const foldedIds = new Set(await read($, folded))
     // A session opened on an issue or PR of the desk links it, when the desk holds it.
     const sessionItem = (row: SessionRow) => all.find(item => `${item.repo}#${item.number}`.toLowerCase() === row.item.toLowerCase())
     // The `repo#n` a row works on, before its title, unless the title names it already.
@@ -676,14 +681,27 @@ export const register: Register = on => {
       return ref && !row.title.toLowerCase().includes(ref.toLowerCase()) ? ref : ''
     }
     // This session's own row opens nothing, and always has its X: its process is the one that rewrites it.
-    const sessionRow = (row: SessionRow) => {
+    // A session with children folds them with the mark before its dot; folded, it says how many it
+    // hides and how many of them wait on me. A child is indented under its parent.
+    const sessionRow = (node: SessionNode, depth: number) => {
+      const row = node.row
       const key = `session:${row.id}`
       const isSelf = row.id === selfId
       const item = sessionItem(row)
+      const isFolded = foldedIds.has(row.id)
+      const hidden = isFolded ? getDescendants(node) : []
+      const hiddenWaiting = hidden.filter(one => one.state !== 'running').length
 
       return (
-        <Box key={key} flexDirection="column" {...card}>
+        <Box key={key} flexDirection="column" marginLeft={depth * 2} {...card}>
           <Box flexDirection="row" columnGap={1}>
+            {node.children.length > 0
+              ? (
+                <Button key={`fold:${key}`} plain onPress={() => void update($, folded, now => (now.includes(row.id) ? now.filter(id => id !== row.id) : [...now, row.id]))}>
+                  {isFolded ? '▸' : '▾'}
+                </Button>
+                )
+              : depth > 0 && <Text dimColor>↳</Text>}
             <Text color={SESSION_COLOR[row.state]}>●</Text>
             {sessionRef(row) !== '' && <Box key={`ref:${key}`} flexShrink={0}><Text color="cyan">{sessionRef(row)}</Text></Box>}
             <Box flexGrow={1} flexShrink={1} minWidth={0}>
@@ -696,6 +714,12 @@ export const register: Register = on => {
                 : <Text wrap="truncate-end">{cleanTitle(row.title) || row.project}</Text>}
             </Box>
             {row.state !== 'running' && <Text color={SESSION_COLOR[row.state]}>{SESSION_LABEL[row.state]}</Text>}
+            {isFolded && (
+              <Box key={`branch:${key}`} flexDirection="row" columnGap={1} flexShrink={0}>
+                <Text dimColor>{`+${hidden.length}`}</Text>
+                {hiddenWaiting > 0 && <Text color="yellow">{`${hiddenWaiting} waiting`}</Text>}
+              </Box>
+            )}
             <Text dimColor>{getAge(new Date(row.since).toISOString(), now)}</Text>
             <Button key={`row:${key}`} plain onPress={() => void update($, expanded, now => (now === key ? '' : key))}>
               {open === key ? '▾' : '▸'}
@@ -709,11 +733,14 @@ export const register: Register = on => {
         </Box>
       )
     }
-    const sessionGroup = (key: string, label: string, list: SessionRow[]) =>
-      list.length > 0 && (
+    // The rows of `nodes` with their children under them, but for those of a folded branch.
+    const branchRows = (nodes: SessionNode[], depth: number): JSX.Element[] =>
+      nodes.flatMap(node => [sessionRow(node, depth), ...(foldedIds.has(node.row.id) ? [] : branchRows(node.children, depth + 1))])
+    const sessionGroup = (key: string, label: string, nodes: SessionNode[]) =>
+      nodes.length > 0 && (
         <Box key={key} flexDirection="column">
           <Text bold>{label}</Text>
-          {list.map(sessionRow)}
+          {branchRows(nodes, 0)}
         </Box>
       )
     const waitingCount = others.filter(row => row.state !== 'running').length
@@ -721,8 +748,8 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column" gap={1}>
         {header({ key: 'refresh', isLoading: state.isLoading, onPress: () => void reload($) })}
-        {sessionGroup('sessions-self', 'This chat', self ? [self] : [])}
-        {sessionGroup('sessions-others', `Other sessions · ${others.length}${waitingCount > 0 ? ` · ${waitingCount} waiting` : ''}`, others)}
+        {sessionGroup('sessions-self', 'This chat', selfBranch ? [selfBranch] : [])}
+        {sessionGroup('sessions-others', `Other sessions · ${others.length}${waitingCount > 0 ? ` · ${waitingCount} waiting` : ''}`, rest)}
         {// Everything below, views and filters included, is about the issues and PRs.
         }
         <Box key="items-heading" flexDirection="row" columnGap={1}>
