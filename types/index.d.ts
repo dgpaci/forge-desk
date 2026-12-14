@@ -69,8 +69,8 @@ export type Activity = {
   kind: Kind | ''
 }
 
-// The two pages of the pane.
-export type Page = 'desk' | 'activities'
+// The three pages of the pane: the Claude sessions, the issues and PRs, the followed repositories.
+export type Page = 'sessions' | 'desk' | 'activities'
 
 // A merge style both forges know.
 export type MergeMethod = 'merge' | 'squash' | 'rebase'
