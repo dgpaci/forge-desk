@@ -49,6 +49,8 @@ test('the pane opens on Focus and the views switch the list', async ($, on) => {
     presentation: { isFullscreen: false, columns: 80 },
   })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // The pane opens on the sessions: the issues and PRs are the other page.
+  await ui.press({ key: 'switch' })
   // A Link's text joins its href and its label.
   const titles = async () => (await ui.findAll({ type: 'Link' })).map(link => link.text.slice(link.text.indexOf('title')))
 

@@ -40,8 +40,12 @@ const SESSION_SERVER = 'ccd_session_mgmt'
 // The `repo#n · ` an earlier item put in front of a title.
 const TITLE_PREFIX = /^[\w.-]+#\d+ · /
 
-// What Desktop's session file says of a session: its `local_` id, its title, whether it was archived.
-type DesktopSession = { sessionId?: unknown; cliSessionId?: unknown; title?: unknown; isArchived?: unknown }
+// What Desktop's session file says of a session: its `local_` id, its title, whether it was archived,
+// and the session it was started from (`spawnedFrom.sessionId`, a `local_` id).
+type DesktopSession = { sessionId?: unknown; cliSessionId?: unknown; title?: unknown; isArchived?: unknown; spawnedFrom?: unknown }
+
+/** A session's row with the rows of the sessions started from it, in the order they started. */
+export type SessionNode = { row: SessionRow; children: SessionNode[] }
 // The ends after which a session is gone for good. Any other ('other') may be Claude Desktop
 // pausing an idle session to free memory: it still waits for me, and an archive says when it goes.
 const FINAL_ENDS = new Set(['clear', 'logout', 'prompt_input_exit', 'resume'])
@@ -338,11 +342,60 @@ export async function enrichFromDesktop($: EngineInterface, rows: SessionRow[]):
     if (found?.cliSessionId !== row.id) return row
     const link = typeof found.sessionId === 'string' && found.sessionId.startsWith('local_') ? `${SESSION_LINK}${found.sessionId}` : row.link
     const title = typeof found.title === 'string' && found.title.trim() !== '' ? found.title : row.title
+    const parentId = await getParentId($, dir, found)
 
-    return { ...row, link, title }
+    return parentId ? { ...row, link, title, parentId } : { ...row, link, title }
   }))
 
   return enriched.filter(row => row !== undefined)
+}
+
+/** The id of the session `found` was started from, read from that session's own Desktop file. */
+async function getParentId($: EngineInterface, dir: string, found: DesktopSession): Promise<string | undefined> {
+  const from = found.spawnedFrom as { sessionId?: unknown } | null | undefined
+  const localId = typeof from?.sessionId === 'string' && /^local_[\w-]+$/.test(from.sessionId) ? from.sessionId : ''
+  const parent = localId ? await readDesktop($, `${dir}/${localId}.json`) : undefined
+
+  return typeof parent?.cliSessionId === 'string' ? parent.cliSessionId : undefined
+}
+
+/**
+ * `rows` as a forest: each row under the session it was started from, when that one is listed too,
+ * else a root. Roots and children keep the order of `rows`.
+ */
+export function nestSessions(rows: SessionRow[]): SessionNode[] {
+  const nodes = new Map(rows.map(row => [row.id, { row, children: [] as SessionNode[] }]))
+  // Whether `id` is `from` or one of its ancestors: a loop of parents leaves its rows as roots.
+  const isAbove = (id: string, from: string | undefined) => {
+    for (let at = from, steps = 0; at && steps <= rows.length; at = nodes.get(at)?.row.parentId, steps++) if (at === id) return true
+    return false
+  }
+  const roots: SessionNode[] = []
+  for (const node of nodes.values()) {
+    const parent = node.row.parentId ? nodes.get(node.row.parentId) : undefined
+    if (parent && !isAbove(node.row.id, parent.row.id)) parent.children.push(node)
+    else roots.push(node)
+  }
+
+  return roots
+}
+
+/** The branch of session `id` in `nodes`, and `nodes` without it. */
+export function splitBranch(nodes: SessionNode[], id: string): { branch?: SessionNode; rest: SessionNode[] } {
+  let branch: SessionNode | undefined
+  const drop = (list: SessionNode[]): SessionNode[] => list.flatMap(node => {
+    if (node.row.id !== id) return [{ ...node, children: drop(node.children) }]
+    branch = node
+    return []
+  })
+  const rest = drop(nodes)
+
+  return { branch, rest }
+}
+
+/** The sessions under `node`, at any depth. */
+export function getDescendants(node: SessionNode): SessionRow[] {
+  return node.children.flatMap(child => [child.row, ...getDescendants(child)])
 }
 
 /** The title Claude Desktop holds for the session of `row`, when it has named it. */

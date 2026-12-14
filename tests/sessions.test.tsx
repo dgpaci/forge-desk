@@ -3,7 +3,8 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import { getSessionLink } from '../hooks/actions'
 import type { Item, SessionRow } from '../hooks/model'
-import { cleanTitle, getCommandRef, getRowTitle, getShortRef, getTextRef, isStale, MAX_WAITING_MS, orderSessions, resolveDir, STALE_RUNNING_MS } from '../hooks/sessions'
+import { cleanTitle, getCommandRef, getDescendants, getRowTitle, getShortRef, getTextRef, isStale, MAX_WAITING_MS, nestSessions, orderSessions, resolveDir, splitBranch, STALE_RUNNING_MS } from '../hooks/sessions'
+import type { SessionNode } from '../hooks/sessions'
 
 const MINUTE = 60 * 1000
 const T0 = new Date(2026, 11, 2, 10, 0).getTime()
@@ -90,6 +91,24 @@ test('rows stand in the order their sessions started, whatever their state', asy
     row('ask', { state: 'question', startedAt: T0 }),
   ]
   expect(orderSessions(rows).map(one => one.id)).toEqual(['done', 'run-old', 'old', 'self', 'ask', 'run-new'])
+})
+
+test('a session stands under the one it was started from, in start order; an orphan or a loop stays a root', async () => {
+  const rows = [
+    row('p'), row('c1', { parentId: 'p' }), row('x'), row('g', { parentId: 'c1' }), row('c2', { parentId: 'p' }),
+    // Its parent is not listed: a root.
+    row('orphan', { parentId: 'gone' }),
+    row('l1', { parentId: 'l2' }), row('l2', { parentId: 'l1' }), row('me', { parentId: 'me' }),
+  ]
+  const shape = (nodes: SessionNode[]): unknown[] => nodes.map(node => (node.children.length ? [node.row.id, shape(node.children)] : node.row.id))
+  const tree = nestSessions(rows)
+  expect(shape(tree)).toEqual([['p', [['c1', ['g']], 'c2']], 'x', 'orphan', 'l1', 'l2', 'me'])
+  expect(getDescendants(tree[0]!).map(one => one.id)).toEqual(['c1', 'g', 'c2'])
+
+  // This chat's branch comes out whole, wherever it stands.
+  const { branch, rest } = splitBranch(tree, 'c1')
+  expect(shape(branch ? [branch] : [])).toEqual([['c1', ['g']]])
+  expect(shape(rest)).toEqual([['p', ['c2']], 'x', 'orphan', 'l1', 'l2', 'me'])
 })
 
 test('a silent running row and a long-forgotten waiting one are stale', async () => {
@@ -193,7 +212,14 @@ test('the pane shows this chat on top, then the other sessions in the order they
   expect(await others()).not.toContain('title self')
   expect(await ui.find({ key: 'open:session:self' })).toBeUndefined()
   expect(`${DIR}/dead.json` in files).toBe(false)
+  // The issues and PRs are the other page: 📋 leads there, 💬 back.
+  expect(await ui.find({ key: 'items-heading' })).toBeUndefined()
+  expect((await ui.find({ key: 'switch' }))?.text).toBe('📋')
+  await ui.press({ key: 'switch' })
   expect((await ui.find({ key: 'items-heading' }))?.text).toMatch(/^Issues and PRs.*0 of 0 · updated 0m ago$/)
+  expect(await ui.find({ key: 'sessions-self' })).toBeUndefined()
+  expect((await ui.find({ key: 'switch' }))?.text).toBe('💬')
+  await ui.press({ key: 'switch' })
 
   // A waiting session is taken off the desk with its X; another running one has none.
   expect(await ui.find({ key: 'dismiss:session:b' })).toBeUndefined()
@@ -217,6 +243,57 @@ test('the pane shows this chat on top, then the other sessions in the order they
   await ui.press({ key: 'open:session:a' })
   await ui.press({ key: 'open:session:old' })
   expect(opened).toEqual(['claude://claude.ai/epitaxy/local_a', 'claude://claude.ai/epitaxy/local_9'])
+  await ui.unmount()
+})
+
+test('the pane shows child sessions under their parent, and folds a branch with what it hides', async ($, on) => {
+  const files = {
+    [`${DIR}/p.json`]: JSON.stringify(row('p', { title: 'Parent work', startedAt: T0 - 30 * MINUTE })),
+    [`${DESKTOP}/local_p.json`]: JSON.stringify({ sessionId: 'local_p', cliSessionId: 'p', title: 'Parent work' }),
+    [`${DIR}/x.json`]: JSON.stringify(row('x', { title: 'Unrelated', startedAt: T0 - 20 * MINUTE })),
+    [`${DIR}/c.json`]: JSON.stringify(row('c', { title: 'Child work', state: 'question', startedAt: T0 - 10 * MINUTE })),
+    [`${DESKTOP}/local_c.json`]: JSON.stringify({ sessionId: 'local_c', cliSessionId: 'c', title: 'Child work', spawnedFrom: { sessionId: 'local_p', name: 'child' } }),
+    [`${DIR}/g.json`]: JSON.stringify(row('g', { title: 'Grandchild work', startedAt: T0 - 5 * MINUTE })),
+    [`${DESKTOP}/local_g.json`]: JSON.stringify({ sessionId: 'local_g', cliSessionId: 'g', title: 'Grandchild work', spawnedFrom: { sessionId: 'local_c' } }),
+    // Started from this chat: it stays with it, on top.
+    [`${DIR}/self.json`]: JSON.stringify(row('self', { title: 'This one', startedAt: T0 - 40 * MINUTE })),
+    [`${DESKTOP}/local_self.json`]: JSON.stringify({ sessionId: 'local_self', cliSessionId: 'self', title: 'This one' }),
+    [`${DIR}/s.json`]: JSON.stringify(row('s', { title: 'Side task', startedAt: T0 - MINUTE })),
+    [`${DESKTOP}/local_s.json`]: JSON.stringify({ sessionId: 'local_s', cliSessionId: 's', title: 'Side task', spawnedFrom: { sessionId: 'local_self' } }),
+  }
+  setUp(on, 'self', files)
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.register', () => ({ value: { command: 'forge-desk' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('ui.panes', () => ({ value: [{ id: 'forge-desk', isPlaced: true }] }) as never)
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({
+    plugin: 'forge-desk', component: 'Pane', requestId: 'forge-desk', surface: 'desktop',
+    props: { title: 'Forge desk', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
+  })
+  const others = async () => (await ui.find({ key: 'sessions-others' }))?.text ?? ''
+  const self = (await ui.find({ key: 'sessions-self' }))?.text ?? ''
+  expect(self).toContain('This one')
+  expect(self).toContain('Side task')
+  expect(await others()).not.toContain('Side task')
+  expect(await others()).toContain('Other sessions · 4 · 1 waiting')
+  // The child right under its parent, before the session started between them.
+  const text = await others()
+  expect(text.indexOf('Parent work')).toBeLessThan(text.indexOf('Child work'))
+  expect(text.indexOf('Child work')).toBeLessThan(text.indexOf('Grandchild work'))
+  expect(text.indexOf('Grandchild work')).toBeLessThan(text.indexOf('Unrelated'))
+  expect(await ui.find({ key: 'fold:session:p' })).toBeDefined()
+  expect(await ui.find({ key: 'fold:session:x' })).toBeUndefined()
+
+  // Folded, the parent hides its branch and says what waits in it.
+  await ui.press({ key: 'fold:session:p' })
+  expect(await ui.find({ key: 'session:c' })).toBeUndefined()
+  expect(await ui.find({ key: 'session:g' })).toBeUndefined()
+  expect((await ui.find({ key: 'branch:session:p' }))?.text).toMatch(/^\+2 ?1 waiting$/)
+  await ui.press({ key: 'fold:session:p' })
+  expect(await ui.find({ key: 'session:g' })).toBeDefined()
+  expect(await ui.find({ key: 'branch:session:p' })).toBeUndefined()
   await ui.unmount()
 })
 

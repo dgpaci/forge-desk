@@ -69,8 +69,8 @@ export type Activity = {
   kind: Kind | ''
 }
 
-// The two pages of the pane.
-export type Page = 'desk' | 'activities'
+// The three pages of the pane: the Claude sessions, the issues and PRs, the followed repositories.
+export type Page = 'sessions' | 'desk' | 'activities'
 
 // A merge style both forges know.
 export type MergeMethod = 'merge' | 'squash' | 'rebase'
@@ -108,7 +108,8 @@ export type ItemSource = 'desk' | 'prompt' | 'command' | 'answer'
 // `owner/repo#n` it works on, the first one found, '' when none is; `itemFrom` says how it was found
 // (absent on rows of earlier versions, whose item came from the desk). `link` opens it in Claude Desktop, ''
 // outside it. `since` is when `state` began, `seenAt` when the session last wrote the row.
-// `titledFor` is the item whose reference the session's title was given, once.
+// `titledFor` is the item whose reference the session's title was given, once. `parentId` is the id
+// of the session this one was started from, as Claude Desktop records it; never written to the file.
 export type SessionRow = {
   id: string
   title: string
@@ -123,6 +124,7 @@ export type SessionRow = {
   // When the session wrote its first row: the place it keeps in the list. Missing on rows of earlier versions.
   startedAt?: number
   titledFor?: string
+  parentId?: string
 }
 
 declare module 'claude-code' {
@@ -142,6 +144,8 @@ declare module 'claude-code' {
       assigning: Shaped<AssignState>
       expanded: Shaped<string>
       sessions: Shaped<SessionRow[]>
+      // The ids of the sessions whose child sessions are folded under them.
+      folded: Shaped<string[]>
       selecting: Shaped<boolean>
       selected: Shaped<string[]>
       bulk: Shaped<BulkState>

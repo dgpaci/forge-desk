@@ -30,6 +30,8 @@ test('offline, the pane keeps the saved list and retries every 5 minutes', async
     plugin: 'forge-desk', component: 'Pane', requestId: 'forge-desk', surface: 'desktop',
     props: { title: 'Forge desk', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
   })
+  // The pane opens on the sessions: the issues and PRs are the other page.
+  await ui.press({ key: 'switch' })
   const titles = async () => (await ui.findAll({ type: 'Link' })).map(link => link.text.slice(link.text.indexOf('title')))
 
   expect(await titles()).toEqual(['title 1', 'title 2'])
@@ -96,6 +98,8 @@ test('the clause queries are merged; an HTML error page keeps the previous GitHu
     plugin: 'forge-desk', component: 'Pane', requestId: 'forge-desk', surface: 'desktop',
     props: { title: 'Forge desk', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
   })
+  // The pane opens on the sessions: the issues and PRs are the other page.
+  await ui.press({ key: 'switch' })
   const titles = async () => (await ui.findAll({ type: 'Link' })).map(link => link.text.slice(link.text.indexOf('title'))).sort()
 
   expect(await titles()).toEqual(['title 5', 'title 6'])
