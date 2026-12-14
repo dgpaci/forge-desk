@@ -1,6 +1,7 @@
+import type { EngineInterface } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
 
-import { buildQueries, parseGithub } from '../hooks/github'
+import { buildQueries, fetchGithub, parseGithub } from '../hooks/github'
 import type { GithubResponse } from '../hooks/github'
 
 const issue = (number: number, timeline: object[], updatedAt = '2026-10-29T10:00:00Z') => ({
@@ -106,4 +107,27 @@ test('followed items are read by number; an open one joins the list, a closed on
 
   expect(items.map(item => [item.number, item.roles])).toEqual([[4, ['following']]])
   expect(gone).toEqual([following[1]])
+})
+
+test('a clause past 100 matches is read page after page, and no error is left', async () => {
+  const ran = (data: object) => ({ exitCode: 0, stdout: JSON.stringify({ data }), stderr: '' })
+  const page = (from: number, to: number, endCursor: string | null) => ({
+    issueCount: 116,
+    pageInfo: { hasNextPage: endCursor !== null, endCursor },
+    nodes: Array.from({ length: to - from }, (_, at) => issue(from + at, [])),
+  })
+  const asked: string[] = []
+  const run = async (argv: string[]) => {
+    const query = argv.at(-1) ?? ''
+    const alias = /(\w+): search\(/.exec(query)?.[1] ?? ''
+    if (alias !== 'created') return ran({ viewer: { login: 'me' }, [alias]: { issueCount: 0, nodes: [] } })
+    asked.push(/after: "(\w+)"/.exec(query)?.[1] ?? 'first')
+    return ran({ viewer: { login: 'me' }, created: query.includes('after:') ? page(100, 116, null) : page(0, 100, 'c100') })
+  }
+
+  const { items, errors } = await fetchGithub({ process: { run } } as unknown as EngineInterface)
+
+  expect(asked).toEqual(['first', 'c100'])
+  expect(items).toHaveLength(116)
+  expect(errors).toEqual([])
 })

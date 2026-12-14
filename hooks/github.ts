@@ -29,8 +29,10 @@ const fields = (extra: string): string => `__typename
     reviewRequests(first: 10) { nodes { requestedReviewer { ... on User { login } ... on Team { slug } } } }
     commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }`
 
-const searchQuery = (alias: Clause, q: string): string =>
-  `query { viewer { login } ${alias}: search(type: ISSUE, first: 100, query: "${q}") { issueCount nodes { ${fields(alias === 'mentioned' ? THREAD : '')} } } }`
+// `after` is the cursor of the page before: a search answers at most 100 matches a page.
+const searchQuery = (alias: Clause, q: string, after = ''): string =>
+  `query { viewer { login } ${alias}: search(type: ISSUE, first: 100, query: "${q}"${after ? `, after: ${JSON.stringify(after)}` : ''}) ` +
+  `{ issueCount pageInfo { hasNextPage endCursor } nodes { ${fields(alias === 'mentioned' ? THREAD : '')} } } }`
 
 // The alias under which the query reads the followed item at `at`.
 const followAlias = (at: number): string => `follow${at}`
@@ -77,7 +79,7 @@ export type GithubNode = {
   state?: string
 }
 type Node = GithubNode
-type Search = { issueCount: number; nodes: Node[] }
+type Search = { issueCount: number; pageInfo?: { hasNextPage: boolean; endCursor: string | null }; nodes: Node[] }
 export type GithubResponse = {
   data?: { viewer: { login: string } } & Record<string, Search | { login: string } | { issueOrPullRequest: Node | null } | null>
   errors?: { message: string }[]
@@ -196,12 +198,39 @@ async function runQuery($: EngineInterface, query: string): Promise<GithubRespon
 }
 
 /**
+ * Reads the pages after the first of the clause `response` answers, one at a time, into its nodes.
+ * GitHub stops a search at 1000 matches: past that, parseGithub reports what is missing.
+ */
+async function readRest($: EngineInterface, response: GithubResponse): Promise<GithubResponse | string> {
+  const data = response.data
+  const alias = (Object.keys(SEARCHES) as Clause[]).find(one => data?.[one])
+  if (!data || !alias) return response
+  const search = data[alias] as Search
+  const nodes = [...search.nodes]
+  const errors = [...(response.errors ?? [])]
+  for (let page = search.pageInfo; page?.hasNextPage && page.endCursor;) {
+    const next = await runQuery($, searchQuery(alias, SEARCHES[alias], page.endCursor))
+    if (typeof next === 'string') return next
+    const more = next.data?.[alias] as Search | null | undefined
+    if (!more) return next.errors?.[0]?.message ?? 'no data'
+    nodes.push(...more.nodes)
+    errors.push(...(next.errors ?? []))
+    page = more.pageInfo
+  }
+
+  return { data: { ...data, [alias]: { ...search, nodes } }, errors }
+}
+
+/**
  * Queries GitHub through `gh`, which holds the user's auth; `following` holds the GitHub items
  * followed. A query that fails fails the whole answer, so the previous list stays rather than a
  * part of it.
  */
 export async function fetchGithub($: EngineInterface, following: FollowedItem[] = []): Promise<SourceResult> {
-  const answers = await Promise.all(buildQueries(following).map(query => runQuery($, query)))
+  const answers = await Promise.all(buildQueries(following).map(async query => {
+    const answer = await runQuery($, query)
+    return typeof answer === 'string' ? answer : readRest($, answer)
+  }))
   const failures = answers.filter(answer => typeof answer === 'string')
   if (failures.length > 0) return { me: '', items: [], errors: [...new Set(failures)], closed: [] }
   const responses = answers.filter(answer => typeof answer !== 'string')

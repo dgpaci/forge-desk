@@ -193,7 +193,7 @@ the page. The app keeps the system title bar: a hidden one with a drag strip swa
 ## Development
 
 The repository root is the plugin. Data layer: `hooks/github.ts` (`gh api graphql`, one request per
-search clause plus one for the followed items, all in parallel), `hooks/forgejo.ts` (REST, one search per clause, one cached timeline call
+search clause plus one for the followed items, all in parallel; a clause past 100 matches reads its next pages in turn, up to GitHub's 1000), `hooks/forgejo.ts` (REST, one search per clause, one cached timeline call
 per issue, and per PR its detail, reviews and head-commit status), `hooks/status.ts` (whose move it is), `hooks/activities.ts` (the followed repositories' feeds), `hooks/timelog.ts` (the time log), `hooks/launcher.ts` (the folders the + offers). Pane: `hooks/register.tsx`, filters and views in
 `hooks/filter.ts` (Focus, the default: assigned to me, review requests, unanswered mentions and
 followed items). A mention is unanswered while no comment of mine follows it; items there
