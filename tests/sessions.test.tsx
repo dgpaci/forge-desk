@@ -212,14 +212,7 @@ test('the pane shows this chat on top, then the other sessions in the order they
   expect(await others()).not.toContain('title self')
   expect(await ui.find({ key: 'open:session:self' })).toBeUndefined()
   expect(`${DIR}/dead.json` in files).toBe(false)
-  // The issues and PRs are the other page: 📋 leads there, 💬 back.
-  expect(await ui.find({ key: 'items-heading' })).toBeUndefined()
-  expect((await ui.find({ key: 'switch' }))?.text).toBe('📋')
-  await ui.press({ key: 'switch' })
   expect((await ui.find({ key: 'items-heading' }))?.text).toMatch(/^Issues and PRs.*0 of 0 · updated 0m ago$/)
-  expect(await ui.find({ key: 'sessions-self' })).toBeUndefined()
-  expect((await ui.find({ key: 'switch' }))?.text).toBe('💬')
-  await ui.press({ key: 'switch' })
 
   // A waiting session is taken off the desk with its X; another running one has none.
   expect(await ui.find({ key: 'dismiss:session:b' })).toBeUndefined()

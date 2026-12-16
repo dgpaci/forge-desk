@@ -17,8 +17,6 @@ test('after session start the pane is on Focus', async ($, on) => {
     plugin: 'forge-desk', component: 'Pane', requestId: 'forge-desk', surface: 'desktop',
     props: { title: 'Forge desk', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
   })
-  // The pane opens on the sessions: the issues and PRs are the other page.
-  await ui.press({ key: 'switch' })
   const variant = async (key: string) => (await ui.find({ key }))?.props.variant
 
   expect(await variant('view-focus')).toBe('primary')
