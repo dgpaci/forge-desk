@@ -49,8 +49,8 @@ const meta = atom(
   { shape: 'meta-1' },
 )
 
-// The pane opens on the sessions; the issues and PRs are one click away.
-const page = atom({ plugin: 'forge-desk', key: 'page' } as const, 'sessions', { shape: 'page-2' })
+// A new tag, so a 'sessions' page saved while the pane had one reads as absent.
+const page = atom({ plugin: 'forge-desk', key: 'page' } as const, 'desk', { shape: 'page-3' })
 const followed = atom({ plugin: 'forge-desk', key: 'followed' } as const, [], { shape: 'followed-1' })
 const activities = atom({ plugin: 'forge-desk', key: 'activities' } as const, [], { shape: 'activities-2' })
 const activityMeta = atom(
@@ -79,11 +79,9 @@ const launching = atom({ plugin: 'forge-desk', key: 'launching' } as const, fals
 const appNotice = atom({ plugin: 'forge-desk', key: 'appNotice' } as const, '', { shape: 'app-notice-1' })
 const showFeed = atom({ plugin: 'forge-desk', key: 'showFeed' } as const, false, { shape: 'show-feed-1' })
 
-// One glyph each, so the switches and the board fit in small buttons. A switch shows where it leads:
-// the first one goes between the sessions and the issues and PRs, the second to Activities and back.
-const PAGE_ICON: Record<Page, string> = { sessions: '💬', desk: '📋', activities: '⚡' }
-const SWITCH_TO: Record<Page, Page> = { sessions: 'desk', desk: 'sessions', activities: 'sessions' }
-const PAGE_TO: Record<Page, Page> = { sessions: 'activities', desk: 'activities', activities: 'desk' }
+// One glyph each, so the switch and the board fit in two small buttons. The switch shows where it leads.
+const PAGE_ICON: Record<Page, string> = { desk: '📋', activities: '⚡' }
+const OTHER_PAGE: Record<Page, Page> = { desk: 'activities', activities: 'desk' }
 const BROWSER_ICON = '🌐'
 const APP_ICON = '🖥'
 const REFRESH_ICON = '🔄'
@@ -531,7 +529,7 @@ export const register: Register = on => {
       : []
     const home = await $.env.get('HOME')
     const shortPath = (path: string) => (home && path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path)
-    // The + on the left opens the list of folders under the header; its refresh, the two page switches and the
+    // The + on the left opens the list of folders under the header; its refresh, the page switch and the
     // board on the right, as icons. The icons sit `xs` apart: a whole cell, as before, is too wide on
     // desktop, and none leaves them touching.
     const header = (refresh: { key: string; isLoading: boolean; onPress: () => void }) => (
@@ -544,11 +542,8 @@ export const register: Register = on => {
           <Button key={refresh.key} variant="secondary" onPress={refresh.onPress}>
             {refresh.isLoading ? REFRESHING_ICON : REFRESH_ICON}
           </Button>
-          <Button key="switch" variant="secondary" onPress={() => void update($, page, () => SWITCH_TO[current])}>
-            {PAGE_ICON[SWITCH_TO[current]]}
-          </Button>
-          <Button key="page" variant="secondary" onPress={() => void update($, page, () => PAGE_TO[current])}>
-            {PAGE_ICON[PAGE_TO[current]]}
+          <Button key="page" variant="secondary" onPress={() => void update($, page, () => OTHER_PAGE[current])}>
+            {PAGE_ICON[OTHER_PAGE[current]]}
           </Button>
           <Button key="browser" variant="secondary" onPress={() => void openBoard($)}>{BROWSER_ICON}</Button>
           <Button key="app" variant="secondary" onPress={() => void openDesktopApp($)}>{APP_ICON}</Button>
@@ -754,19 +749,13 @@ export const register: Register = on => {
       )
     const waitingCount = others.filter(row => row.state !== 'running').length
 
-    if (current === 'sessions') {
-      return (
-        <Box flexDirection="column" gap={1}>
-          {header({ key: 'sessions-refresh', isLoading: false, onPress: () => readRows($) })}
-          {sessionGroup('sessions-self', 'This chat', selfBranch ? [selfBranch] : [])}
-          {sessionGroup('sessions-others', `Other sessions · ${others.length}${waitingCount > 0 ? ` · ${waitingCount} waiting` : ''}`, rest)}
-        </Box>
-      )
-    }
-
     return (
       <Box flexDirection="column" gap={1}>
         {header({ key: 'refresh', isLoading: state.isLoading, onPress: () => void reload($) })}
+        {sessionGroup('sessions-self', 'This chat', selfBranch ? [selfBranch] : [])}
+        {sessionGroup('sessions-others', `Other sessions · ${others.length}${waitingCount > 0 ? ` · ${waitingCount} waiting` : ''}`, rest)}
+        {// Everything below, views and filters included, is about the issues and PRs.
+        }
         <Box key="items-heading" flexDirection="row" columnGap={1}>
           <Text bold>Issues and PRs</Text>
           <Text dimColor wrap="truncate-end">

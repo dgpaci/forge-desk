@@ -112,14 +112,10 @@ async function openDesk($: Engine) {
     command: 'forge-desk', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 },
   })
 
-  const ui = await $.ui.mount({
+  return $.ui.mount({
     plugin: 'forge-desk', component: 'Pane', requestId: 'forge-desk', surface: 'desktop',
     props: { title: 'Forge desk', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
   })
-  // The pane opens on the sessions: the issues and PRs are the other page.
-  await ui.press({ key: 'switch' })
-
-  return ui
 }
 
 test('Merge on a ready row checks, offers the styles, merges on the pick and drops the row', async ($, on) => {
