@@ -6,7 +6,10 @@ import type { Clause, FollowedItem, RawItem, ReviewState, Role } from './model'
 
 export const HOST = 'hub.genro.com'
 const API = `https://${HOST}/api/v1`
-const KEYS = 'Library/Application Support/forgejo-cli.forgejo-cli/keys.json'
+// Where `fj auth` keeps its tokens: the data folder of the `directories` crate, on macOS under
+// `~/Library/Application Support`, on Linux under `$XDG_DATA_HOME`, `~/.local/share` by default.
+const MAC_KEYS = 'Library/Application Support/forgejo-cli.forgejo-cli/keys.json'
+const XDG_KEYS = 'forgejo-cli/keys.json'
 const PAGE = 50
 const MAX_PAGES = 10
 const PARALLEL = 6
@@ -140,12 +143,33 @@ export function mergeForgejo(
   return [...byKey.values()].filter(item => !isAnsweredMention(item)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 }
 
-/** Reads the token `fj auth` stored; it never leaves this module's calls. */
-export async function readToken($: EngineInterface): Promise<string | undefined> {
+/** The files `fj auth` may keep its tokens in, the macOS one first. */
+async function getKeyPaths($: EngineInterface): Promise<string[]> {
   const home = await $.env.get('HOME')
-  const keys = JSON.parse(String(await $.fs.read(`${home}/${KEYS}`)))
+  const data = (await $.env.get('XDG_DATA_HOME')) || `${home}/.local/share`
 
-  return keys?.hosts?.[HOST]?.token
+  return [`${home}/${MAC_KEYS}`, `${data}/${XDG_KEYS}`]
+}
+
+/**
+ * Reads the token `fj auth` stored; it never leaves this module's calls. With no key file in
+ * any of its places there is no token; any other failure to read one throws.
+ */
+export async function readToken($: EngineInterface): Promise<string | undefined> {
+  for (const path of await getKeyPaths($)) {
+    let text: string
+    try {
+      text = String(await $.fs.read(path))
+    } catch (error) {
+      if (/ENOENT/.test(String(error))) continue
+      throw error
+    }
+    const keys = JSON.parse(text)
+
+    return keys?.hosts?.[HOST]?.token
+  }
+
+  return undefined
 }
 
 export async function getJson<T>($: EngineInterface, token: string, path: string): Promise<T> {

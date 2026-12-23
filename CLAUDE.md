@@ -25,9 +25,10 @@ commits and PRs is allowed.
 The mod itself talks to two forges:
 - GitHub through `gh` (search API);
 - Forgejo `hub.genro.com` through its REST API, with the token `fj auth` stored in
-  `~/Library/Application Support/forgejo-cli.forgejo-cli/keys.json`
-  (`.hosts["hub.genro.com"].token`). Read it at runtime; never print it, log it or write it to
-  a file.
+  `keys.json` (`.hosts["hub.genro.com"].token`): on macOS in
+  `~/Library/Application Support/forgejo-cli.forgejo-cli/`, on Linux in
+  `$XDG_DATA_HOME/forgejo-cli/` (`~/.local/share/forgejo-cli/` by default). Read it at runtime;
+  never print it, log it or write it to a file.
 
 ## Guidelines
 
