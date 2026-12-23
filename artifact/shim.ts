@@ -104,7 +104,11 @@ export function makeEngine(desktop: Desktop): EngineInterface {
     process: { run },
     http: { fetch: fetchVia },
     fs: {
-      read: (path: string) => fs.readFile(path, 'utf8'),
+      // A missing file rejects as the engine's own read does, ` failed: ENOENT` last.
+      read: async (path: string) => {
+        if (!(await fs.exists(path))) throw new Error(`$.fs.read(${path}) failed: ENOENT`)
+        return fs.readFile(path, 'utf8')
+      },
       write: (path: string, data: string) => fs.writeFile(path, data, 'utf8'),
       exists: (path: string) => fs.exists(path),
       list: async (path: string) => (await fs.readdir(path)).map(entry => entry.name),

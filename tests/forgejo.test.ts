@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
 
 import { flagsOf, mergeForgejo, reviewOf } from '../hooks/forgejo'
 import type { ForgejoIssue, ForgejoPull } from '../hooks/forgejo'
@@ -119,4 +120,73 @@ test('timelines are read only for issues whose update changed, an empty one incl
     'https://hub.genro.com/api/v1/repos/acme/app/issues/3/timeline?limit=100',
   ])
   expect(text).toBe('3 open issues and PRs.\ngithub: gh: not logged in')
+})
+
+const MAC_KEYS = '/home/me/Library/Application Support/forgejo-cli.forgejo-cli/keys.json'
+const missing = (path: string) => ({ deny: `$.fs.read(${path}) failed: ENOENT` })
+
+/** Runs /forge-desk with `env` for the variables and `keyFile` for the key file reads. */
+async function refreshWith(
+  $: Parameters<TestBody>[0],
+  on: Parameters<TestBody>[1],
+  env: Record<string, string>,
+  keyFile: (path: string) => { value: string } | { deny: string },
+): Promise<{ text: string; read: string[]; tokens: string[] }> {
+  const read: string[] = []
+  const tokens: string[] = []
+  mock.store(on, {})
+  mock.clock(on)
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: 'gh: not logged in', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('env.get', (_, e) => ({ value: env[e.name] }))
+  on('fs.read', (_, e) => {
+    read.push(e.path)
+    return keyFile(e.path)
+  })
+  on('http.fetch', (_, e) => {
+    tokens.push(String((e.init?.headers as Record<string, string> | undefined)?.Authorization))
+    const body = e.url.endsWith('/user') ? { login: 'me' } : []
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(body) } }
+  })
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  const { text } = await $.command.run({
+    command: 'forge-desk',
+    args: '',
+    origin: { kind: 'composer' },
+    presentation: { isFullscreen: false, columns: 80 },
+  })
+
+  return { text: text ?? '', read, tokens }
+}
+const keys = { value: JSON.stringify({ hosts: { 'hub.genro.com': { token: 'secret' } } }) }
+
+test('the token is read where fj keeps it on Linux when the macOS file is missing', async ($, on) => {
+  const linux = '/home/me/.local/share/forgejo-cli/keys.json'
+  const { text, read, tokens } = await refreshWith($, on, { HOME: '/home/me' }, path => (path === linux ? keys : missing(path)))
+
+  expect(read).toEqual([MAC_KEYS, linux])
+  expect(new Set(tokens)).toEqual(new Set(['token secret']))
+  expect(text).toBe('0 open issues and PRs.\ngithub: gh: not logged in')
+})
+
+test('XDG_DATA_HOME, when set, is where the Linux key file is looked for', async ($, on) => {
+  const xdg = '/data/forgejo-cli/keys.json'
+  const { read, tokens } = await refreshWith($, on, { HOME: '/home/me', XDG_DATA_HOME: '/data' }, path => (path === xdg ? keys : missing(path)))
+
+  expect(read).toEqual([MAC_KEYS, xdg])
+  expect(tokens).toContain('token secret')
+})
+
+test('with no key file anywhere there is no token, and refresh asks for fj auth login', async ($, on) => {
+  const { text, tokens } = await refreshWith($, on, { HOME: '/home/me' }, missing)
+
+  expect(tokens).toEqual([])
+  expect(text).toContain('no hub.genro.com token: run fj auth login')
+  expect(text).not.toContain('ENOENT')
+})
+
+test('a key file that cannot be read for another reason is reported, not taken for a missing one', async ($, on) => {
+  const { text, read } = await refreshWith($, on, { HOME: '/home/me' }, () => ({ deny: 'refused by the rules' }))
+
+  expect(read).toEqual([MAC_KEYS])
+  expect(text).toContain('refused by the rules')
 })
