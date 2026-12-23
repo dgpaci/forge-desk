@@ -77,7 +77,7 @@ test('Open in browser writes the board and opens it', async ($, on) => {
     return { value: undefined }
   })
   on('process.run', (_, e) => {
-    if (e.argv[0] === 'open') opened.push(e.argv[1])
+    if (e.argv[0] === 'open') opened.push(e.argv[1] ?? '')
     return { value: { exitCode: e.argv[0] === 'open' ? 0 : 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
 

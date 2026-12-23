@@ -3,6 +3,7 @@ import type { TestBody } from 'claude-code/testing'
 
 import { flagsOf, mergeForgejo, reviewOf } from '../hooks/forgejo'
 import type { ForgejoIssue, ForgejoPull } from '../hooks/forgejo'
+import type { ReviewState } from '../hooks/model'
 
 const issue = (number: number, extra: Partial<ForgejoIssue> = {}): ForgejoIssue => ({
   number, title: `t${number}`, html_url: `https://hub.genro.com/acme/app/issues/${number}`,
@@ -74,7 +75,7 @@ test('each reviewer\'s latest verdict counts, and no CI is green', async () => {
 })
 
 test('the review state lands on PRs only', async () => {
-  const state = { reviewDecision: 'approved', requestedReviewers: [], isMergeable: true, isCiGreen: true } as const
+  const state: ReviewState = { reviewDecision: 'approved', requestedReviewers: [], isMergeable: true, isCiGreen: true }
   const items = mergeForgejo({ prCreated: [issue(6, { pull_request: { draft: false } })] }, {}, { [key(6)]: state })
 
   expect(items[0]).toMatchObject({ kind: 'pr', ...state })

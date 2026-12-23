@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import type { On } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
 
 import { getPromptItem, getSessionLink } from '../hooks/actions'
 import type { Item } from '../hooks/model'
@@ -18,6 +18,8 @@ const ITEM: Item = {
 
 // The first prompt of the session Solve opens on ITEM.
 const SOLVE_PROMPT = new URL(getSessionLink('solve', ITEM, '/h/sviluppo/acme/app')).searchParams.get('q') ?? ''
+
+type On = Parameters<TestBody>[1]
 
 type Append = { path: string; lines: Record<string, unknown>[] }
 

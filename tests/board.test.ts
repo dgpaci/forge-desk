@@ -22,11 +22,11 @@ const INPUT = {
 test('each row links its actions to Desktop, in the checkout when there is one', async () => {
   const [inCheckout, without] = getRows(INPUT)
 
-  expect(inCheckout.age).toBe('24h')
-  expect(inCheckout.actions.map(action => action.label)).toEqual(['Solve', 'Get an update', 'Nudge'])
-  expect(new URL(inCheckout.actions[0].href).searchParams.get('folder')).toBe('/h/sviluppo/app')
-  expect(new URL(without.actions[0].href).searchParams.get('folder')).toBeNull()
-  expect(new URL(inCheckout.actions[1].href).searchParams.get('q')).toStartWith('Update issue app#7\n')
+  expect(inCheckout?.age).toBe('24h')
+  expect(inCheckout?.actions.map(action => action.label)).toEqual(['Solve', 'Get an update', 'Nudge'])
+  expect(new URL(inCheckout?.actions[0]?.href ?? '').searchParams.get('folder')).toBe('/h/sviluppo/app')
+  expect(new URL(without?.actions[0]?.href ?? '').searchParams.get('folder')).toBeNull()
+  expect(new URL(inCheckout?.actions[1]?.href ?? '').searchParams.get('q')).toStartWith('Update issue app#7\n')
 })
 
 test('a title cannot close the data element of the page', async () => {

@@ -158,7 +158,7 @@ async function pressWith($: Parameters<TestBody>[0], on: Parameters<TestBody>[1]
   })
   await pressSolve($, on, argv => {
     if (argv[0] !== 'open') return undefined
-    opened.push(argv[1])
+    opened.push(argv[1] ?? '')
     return openExit
   })
 
@@ -171,7 +171,7 @@ test('pressing Solve opens the Desktop link, sending nothing here', async ($, on
   expect(prompts).toEqual([])
   expect(opened).toHaveLength(1)
   expect(opened[0]).toStartWith('claude://code/new?')
-  expect(new URL(opened[0]).searchParams.get('q')).toStartWith('Work on issue app#7\n[forge-desk]')
+  expect(new URL(opened[0] ?? '').searchParams.get('q')).toStartWith('Work on issue app#7\n[forge-desk]')
 })
 
 test('without the Desktop app, pressing Solve asks Claude here instead', async ($, on) => {

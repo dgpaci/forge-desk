@@ -11,6 +11,9 @@ const T0 = new Date(2026, 11, 2, 10, 0).getTime()
 const DIR = '/h/.claude/forge-desk/sessions'
 const DESKTOP = '/h/Library/Application Support/Claude/claude-code-sessions/acc/org'
 
+// The test runner has `setTimeout`, but the engine's types declare no timers (a hooks module uses `$.clock`).
+declare function setTimeout(callback: (value?: unknown) => void, ms: number): unknown
+
 const ITEM: Item = {
   forge: 'github', repo: 'acme/app', number: 7, kind: 'issue', title: 'Fix it', url: 'https://github.com/acme/app/issues/7',
   updatedAt: '2026-12-01T10:00:00Z', author: 'me', assignees: ['me'], isDraft: false,
@@ -155,7 +158,7 @@ test('a session paused by Desktop keeps its row, a turn it cut short shown as do
 })
 
 test('the pane shows this chat on top, then the other sessions in the order they started', async ($, on) => {
-  const files = {
+  const files: Record<string, string> = {
     [`${DIR}/a.json`]: JSON.stringify(row('a', { title: 'Review gnrcomm PR 6', state: 'permission', since: T0 - 3 * MINUTE, startedAt: T0 - 9 * MINUTE })),
     [`${DIR}/b.json`]: JSON.stringify(row('b', { title: 'Solve stock import', item: 'acme/app#3', itemFrom: 'command', since: T0 - MINUTE, startedAt: T0 - 30 * MINUTE })),
     // Its title names its item already: no reference in front of it.
